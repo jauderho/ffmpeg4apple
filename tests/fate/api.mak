@@ -38,6 +38,16 @@ fate-api-libilbc: $(APITESTSDIR)/api-skip-samples-test$(EXESUF)
 fate-api-libilbc: CMD = run $(APITESTSDIR)/api-skip-samples-test$(EXESUF) libilbc
 fate-api-libilbc: REF = $(SRC_PATH)/tests/ref/fate/api-ilbc
 
+FATE_API_LIBAVCODEC-$(CONFIG_G729_DECODER) += fate-api-g729-blocks
+FATE_API_LIBAVCODEC-$(CONFIG_GSM_MS_DECODER) += fate-api-gsm-ms-blocks
+FATE_API_LIBAVCODEC-$(CONFIG_ADPCM_MS_DECODER) += fate-api-adpcm-ms-blocks
+FATE_API_LIBAVCODEC-$(CONFIG_ADPCM_IMA_WAV_DECODER) += fate-api-adpcm-ima-wav-blocks
+FATE_API_LIBAVCODEC-$(CONFIG_ADPCM_IMA_QT_DECODER) += fate-api-adpcm-ima-qt-blocks
+FATE_API_BLOCKS = fate-api-g729-blocks fate-api-gsm-ms-blocks fate-api-adpcm-ms-blocks \
+                  fate-api-adpcm-ima-wav-blocks fate-api-adpcm-ima-qt-blocks
+$(FATE_API_BLOCKS): $(APITESTSDIR)/api-skip-samples-test$(EXESUF)
+$(FATE_API_BLOCKS): CMD = run $(APITESTSDIR)/api-skip-samples-test$(EXESUF) $(subst -,_,$(@:fate-api-%-blocks=%))
+
 FATE_API_LIBAVCODEC-$(CONFIG_MOVTEXT_ENCODER) += fate-api-movtext
 fate-api-movtext: $(APITESTSDIR)/api-movtext-test$(EXESUF)
 fate-api-movtext: CMD = run $(APITESTSDIR)/api-movtext-test$(EXESUF)
@@ -87,6 +97,10 @@ fate-api-movenc: CMD = run $(APITESTSDIR)/api-movenc-test$(EXESUF)
 FATE_API_LIBAVFORMAT-$(call ALLYES, MP4_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-api-movenc-global-sidx
 fate-api-movenc-global-sidx: $(APITESTSDIR)/api-movenc-test$(EXESUF)
 fate-api-movenc-global-sidx: CMD = run $(APITESTSDIR)/api-movenc-test$(EXESUF) -s $(TARGET_PATH)/tests/data/fate/api-movenc-global-sidx.mp4
+
+FATE_API_LIBAVFORMAT-$(call ALLYES, MP4_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-api-mov-unused-aac-stsd
+fate-api-mov-unused-aac-stsd: $(APITESTSDIR)/api-movenc-test$(EXESUF)
+fate-api-mov-unused-aac-stsd: CMD = run $(APITESTSDIR)/api-movenc-test$(EXESUF) -a $(TARGET_PATH)/tests/data/fate/api-mov-unused-aac-stsd.mp4
 
 FATE_API-$(HAVE_THREADS) += fate-api-threadmessage
 fate-api-threadmessage: $(APITESTSDIR)/api-threadmessage-test$(EXESUF)
