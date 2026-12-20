@@ -6383,6 +6383,16 @@ static int mov_read_keys(MOVContext *c, AVIOContext *pb, MOVAtom atom)
     return 0;
 }
 
+static void mov_free_meta_keys(MOVContext *c)
+{
+    if (c->meta_keys) {
+        for (unsigned i = 1; i < c->meta_keys_count; i++)
+            av_freep(&c->meta_keys[i]);
+        av_freep(&c->meta_keys);
+    }
+    c->meta_keys_count = 0;
+}
+
 static int mov_read_custom(MOVContext *c, AVIOContext *pb, MOVAtom atom)
 {
     int64_t end = av_sat_add64(avio_tell(pb), atom.size);
@@ -6549,19 +6559,37 @@ fail:
 
 static int mov_read_meta(MOVContext *c, AVIOContext *pb, MOVAtom atom)
 {
+    char **meta_keys = NULL;
+    unsigned meta_keys_count = 0;
+    int found_hdlr_mdta = 0;
+    int ret = 0;
+
+    FFSWAP(char **, c->meta_keys, meta_keys);
+    FFSWAP(unsigned, c->meta_keys_count, meta_keys_count);
+    FFSWAP(int, c->found_hdlr_mdta, found_hdlr_mdta);
+
     while (atom.size > 8) {
         uint32_t tag;
-        if (avio_feof(pb))
-            return AVERROR_EOF;
+        if (avio_feof(pb)) {
+            ret = AVERROR_EOF;
+            break;
+        }
         tag = avio_rl32(pb);
         atom.size -= 4;
         if (tag == MKTAG('h','d','l','r')) {
             avio_seek(pb, -8, SEEK_CUR);
             atom.size += 8;
-            return mov_read_default(c, pb, atom);
+            ret = mov_read_default(c, pb, atom);
+            break;
         }
     }
-    return 0;
+
+    mov_free_meta_keys(c);
+    FFSWAP(char **, c->meta_keys, meta_keys);
+    FFSWAP(unsigned, c->meta_keys_count, meta_keys_count);
+    FFSWAP(int, c->found_hdlr_mdta, found_hdlr_mdta);
+
+    return ret;
 }
 
 // return 1 when matrix is identity, 0 otherwise
@@ -7048,6 +7076,10 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
     if (sc->tts_count < sti->nb_index_entries)
         memset(sc->tts_data + sc->tts_count, 0,
                sizeof(*sc->tts_data) * (sti->nb_index_entries - sc->tts_count));
+    if (sc->cenc.sample_frags && sc->cenc.sample_frags_count < sti->nb_index_entries)
+        memset(sc->cenc.sample_frags + sc->cenc.sample_frags_count, 0,
+               sizeof(*sc->cenc.sample_frags) *
+               (sti->nb_index_entries - sc->cenc.sample_frags_count));
 
     if (index_entry_pos < sti->nb_index_entries) {
         // Make hole in index_entries and tts_data for new samples
@@ -7072,6 +7104,11 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
     sti->nb_index_entries += entries;
     sc->tts_count = sti->nb_index_entries;
     sc->stts_count = sti->nb_index_entries;
+    if (sc->cenc.sample_frags) {
+        memset(sc->cenc.sample_frags + index_entry_pos, 0,
+               sizeof(*sc->cenc.sample_frags) * entries);
+        sc->cenc.sample_frags_count = sti->nb_index_entries;
+    }
     if (flags & MOV_TRUN_SAMPLE_CTS)
         sc->ctts_count = sti->nb_index_entries;
 
@@ -7181,6 +7218,8 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
 
         sti->nb_index_entries -= gap;
         sc->tts_count -= gap;
+        if (sc->cenc.sample_frags)
+            sc->cenc.sample_frags_count -= gap;
         if (index_entry_pos < sc->current.index)
             sc->current.index -= gap;
         entries = i;
@@ -9666,7 +9705,8 @@ static int cenc_filter(MOVContext *mov, MOVStreamContext *sc, AVPacket *pkt,
     if (sample_index < sc->stbl_index_entries) {
         encryption_index = sc->cenc.encryption_index;
     } else {
-        MOVFragmentStreamInfo *info = sc->cenc.sample_frags ?
+        MOVFragmentStreamInfo *info = sample_index >= 0 &&
+                                      sample_index < sc->cenc.sample_frags_count ?
                                       sc->cenc.sample_frags[sample_index] : NULL;
         if (info) {
             // Note this only supports encryption info in the first sample descriptor.
@@ -11911,12 +11951,7 @@ static int mov_read_close(AVFormatContext *s)
     avformat_free_context(mov->dv_fctx);
     mov->dv_fctx = NULL;
 
-    if (mov->meta_keys) {
-        for (i = 1; i < mov->meta_keys_count; i++) {
-            av_freep(&mov->meta_keys[i]);
-        }
-        av_freep(&mov->meta_keys);
-    }
+    mov_free_meta_keys(mov);
 
     av_freep(&mov->trex_data);
     av_freep(&mov->bitrates);
@@ -14155,7 +14190,10 @@ static int mov_read_packet(AVFormatContext *s, AVPacket *pkt)
 
         // Discard current fragment index
         if (mov->frag_index.allocated_size > 0) {
-            for(int i = 0; i < mov->frag_index.nb_items; i++) {
+            for (int i = 0; i < mov->frag_index.nb_items; i++) {
+                MOVFragmentStreamInfo *frag = mov->frag_index.item[i].stream_info;
+                for (int j = 0; j < mov->frag_index.item[i].nb_stream_info; j++)
+                    mov_free_encryption_index(&frag[j].encryption_index);
                 av_freep(&mov->frag_index.item[i].stream_info);
             }
             av_freep(&mov->frag_index.item);
@@ -14176,6 +14214,9 @@ static int mov_read_packet(AVFormatContext *s, AVPacket *pkt)
             msc->stbl_index_entries = 0;
             msc->stsc_count = 0;
             msc->stsc_fragment_count = 0;
+            av_freep(&msc->cenc.sample_frags);
+            msc->cenc.sample_frags_allocated_size = 0;
+            msc->cenc.sample_frags_count = 0;
 
             // Discard current index entries
             avsti = ffstream(avst);
