@@ -18,13 +18,13 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-#ifndef SWSCALE_AARCH64_OPS_ASMGEN_H
-#define SWSCALE_AARCH64_OPS_ASMGEN_H
+#ifndef SWSCALE_AARCH64_UOPS_ASMGEN_H
+#define SWSCALE_AARCH64_UOPS_ASMGEN_H
 
 #include "rasm.h"
 
 /*********************************************************************/
-typedef struct SwsAArch64OpRegs {
+typedef struct SwsAArch64UOpRegs {
     RasmOp sl[ 4]; /* input vector registers (low bank) */
     RasmOp sh[ 4]; /* input vector registers (high bank) */
     RasmOp dl[ 4]; /* output vector registers (low bank) */
@@ -32,12 +32,12 @@ typedef struct SwsAArch64OpRegs {
     RasmOp vt[12]; /* temp vector registers */
     RasmOp vk[ 4]; /* constant data (may be gprs) */
 
-    /* Op-specific registers. */
+    /* Uop-specific registers. */
     union {
         RasmOp dither_ptr;
         RasmOp linear_vcoeff[4][5];
     };
-} SwsAArch64OpRegs;
+} SwsAArch64UOpRegs;
 
 /*********************************************************************/
 typedef struct SwsAArch64Context {
@@ -64,7 +64,7 @@ typedef struct SwsAArch64Context {
     RasmOp op0_impl;
     RasmOp cont;
     RasmNode *load_cont_node;
-    SwsAArch64OpRegs regs;
+    SwsAArch64UOpRegs regs;
 
     /* Read/Write data pointers and padding. */
     RasmOp in[4];
@@ -83,4 +83,4 @@ typedef struct SwsAArch64Context {
     bool use_vh;
 } SwsAArch64Context;
 
-#endif /* SWSCALE_AARCH64_OPS_ASMGEN_H */
+#endif /* SWSCALE_AARCH64_UOPS_ASMGEN_H */

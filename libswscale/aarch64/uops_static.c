@@ -105,28 +105,28 @@ static void *av_dynarray2_add(void **tab_ptr, int *nb_ptr, size_t elem_size,
 /*********************************************************************/
 #include "rasm.c"
 #include "rasm_print.c"
-#include "ops_impl.h"
+#include "uops_impl.h"
 
 /**
  * Implementation parameters for all exported functions. This list is
  * compiled by performing a dummy run of all conversions in sws_ops and
  * collecting all functions that need to be generated. This is achieved
  * by running:
- *   make fate-sws-ops-entries-aarch64 GEN=1
+ *   make fate-sws-uops-entries-aarch64 GEN=1
  */
-typedef struct SwsAArch64OpEntry {
+typedef struct SwsAArch64UOpEntry {
     const char *name;
-    SwsAArch64OpImplParams params;
-} SwsAArch64OpEntry;
+    SwsAArch64UOpImplParams params;
+} SwsAArch64UOpEntry;
 
-static const SwsAArch64OpEntry ops_entries[] = {
+static const SwsAArch64UOpEntry uops_entries[] = {
 #define ENTRY(fname, ...) { .name = #fname, .params = __VA_ARGS__ },
-#include "ops_entries.c"
+#include "uops_entries.c"
 #undef ENTRY
     { NULL }
 };
 
-#include "ops_asmgen.c"
+#include "uops_asmgen.c"
 
 /*********************************************************************/
 #define IMPL_PRIV(s) a64op_off(s->impl, offsetof_impl_priv)
@@ -148,8 +148,8 @@ static void asmgen_set_load_cont_node(SwsAArch64Context *s)
 /* SWS_UOP_READ_PACKED: simple packed byte-aligned read */
 /* SWS_UOP_READ_PLANAR: simple planar byte-aligned read */
 
-static void asmgen_setup_read_bit(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                                  SwsAArch64OpRegs *regs)
+static void asmgen_setup_read_bit(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                                  SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     AArch64VecViews shift_vec   = a64op_vec_views(regs->vk[0]);
@@ -165,8 +165,8 @@ static void asmgen_setup_read_bit(SwsAArch64Context *s, const SwsAArch64OpImplPa
     }
 }
 
-static void asmgen_setup_read_nibble(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                                     SwsAArch64OpRegs *regs)
+static void asmgen_setup_read_nibble(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                                     SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     AArch64VecViews nibble_mask = a64op_vec_views(regs->vk[0]);
@@ -175,8 +175,8 @@ static void asmgen_setup_read_nibble(SwsAArch64Context *s, const SwsAArch64OpImp
     i_movi(r, nibble_mask.b8, IMM(0x0f));
 }
 
-static void asmgen_setup_write_bit(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                                   SwsAArch64OpRegs *regs)
+static void asmgen_setup_write_bit(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                                   SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     AArch64VecViews shift_vec = a64op_vec_views(regs->vk[0]);
@@ -186,8 +186,8 @@ static void asmgen_setup_write_bit(SwsAArch64Context *s, const SwsAArch64OpImplP
     asmgen_set_load_cont_node(s);
 }
 
-static void asmgen_setup_unpack(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                                SwsAArch64OpRegs *regs)
+static void asmgen_setup_unpack(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                                SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     RasmOp *vmask = regs->vk;
@@ -223,8 +223,8 @@ static void asmgen_setup_unpack(SwsAArch64Context *s, const SwsAArch64OpImplPara
     }
 }
 
-static void asmgen_setup_clear(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                               SwsAArch64OpRegs *regs)
+static void asmgen_setup_clear(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                               SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     RasmOp *vk = regs->vk;
@@ -246,8 +246,8 @@ static void asmgen_setup_clear(SwsAArch64Context *s, const SwsAArch64OpImplParam
     }
 }
 
-static void asmgen_setup_add(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                             SwsAArch64OpRegs *regs)
+static void asmgen_setup_add(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                             SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     RasmOp *vk = regs->vk;
@@ -258,8 +258,8 @@ static void asmgen_setup_add(SwsAArch64Context *s, const SwsAArch64OpImplParams 
     LOOP_MASK(p, i) { i_dup(r, vk[i], a64op_elem(add_vec, i));      CMTF("v128 vadd%u = add_vec[%u];", i, i); }
 }
 
-static void asmgen_setup_min(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                             SwsAArch64OpRegs *regs)
+static void asmgen_setup_min(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                             SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     RasmOp *vk = regs->vk;
@@ -270,8 +270,8 @@ static void asmgen_setup_min(SwsAArch64Context *s, const SwsAArch64OpImplParams 
     LOOP_MASK(p, i) { i_dup(r, vk[i], a64op_elem(min_vec, i));      CMTF("v128 vmin%u = min_vec[%u];", i, i); }
 }
 
-static void asmgen_setup_max(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                             SwsAArch64OpRegs *regs)
+static void asmgen_setup_max(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                             SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     RasmOp *vk = regs->vk;
@@ -282,8 +282,8 @@ static void asmgen_setup_max(SwsAArch64Context *s, const SwsAArch64OpImplParams 
     LOOP_MASK(p, i) { i_dup(r, vk[i], a64op_elem(max_vec, i));      CMTF("v128 vmax%u = max_vec[%u];", i, i); }
 }
 
-static void asmgen_setup_scale(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                               SwsAArch64OpRegs *regs)
+static void asmgen_setup_scale(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                               SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     RasmOp scale_vec = regs->vk[0];
@@ -294,8 +294,8 @@ static void asmgen_setup_scale(SwsAArch64Context *s, const SwsAArch64OpImplParam
     i_ld1r(r, vv_1(scale_vec), a64op_base(priv_ptr));               CMT("v128 scale_vec = broadcast(*scale_vec_ptr);");
 }
 
-static void asmgen_setup_linear(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                                SwsAArch64OpRegs *regs)
+static void asmgen_setup_linear(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                                SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     RasmOp *sl = regs->sl;
@@ -380,8 +380,8 @@ static void asmgen_setup_linear(SwsAArch64Context *s, const SwsAArch64OpImplPara
     LOOP_VH(s, save_mask, i) { sh[i] = th[i]; }
 }
 
-static void asmgen_setup_dither(SwsAArch64Context *s, const SwsAArch64OpImplParams *p,
-                                SwsAArch64OpRegs *regs)
+static void asmgen_setup_dither(SwsAArch64Context *s, const SwsAArch64UOpImplParams *p,
+                                SwsAArch64UOpRegs *regs)
 {
     RasmContext *r = s->rctx;
     RasmOp src_ptr = s->tmp0;
@@ -397,17 +397,16 @@ static void asmgen_setup_dither(SwsAArch64Context *s, const SwsAArch64OpImplPara
  *
  * The entry point of the SwsOpFunc is the `process` function. The
  * first kernel function is called from `process`, and subsequent
- * kernel functions are chained by directly branching to the next
- * operation, using a continuation-passing style design. The last
- * operation must be a write operation, which returns from the call
- * to the `process` function.
+ * kernel functions are chained by directly branching to the next uop,
+ * using a continuation-passing style design. The last uop must be a
+ * write uop, which returns from the call to the `process` function.
  *
  * The GPRs used by the entire call-chain are listed below.
  *
  * Function arguments are passed in r0-r5. After the parameters from
  * `exec` have been read, r0 is reused to branch to the continuation
  * functions. After the original parameters from `impl` have been
- * computed, r1 is reused as the `impl` pointer for each operation.
+ * computed, r1 is reused as the `impl` pointer for each uop.
  *
  * Loop iterators are r6 for `bx` and r3 for `y`, reused from
  * `y_start`, which doesn't need to be preserved.
@@ -470,7 +469,7 @@ static void asmgen_process_frame(SwsAArch64Context *s, SwsCompMask imask, SwsCom
     LOOP(omask, i) { s->out_bump[i] = a64op_gpx(rw_gprs[(i * 4) + 3]); }
 }
 
-static void asmgen_op_frame(SwsAArch64Context *s, SwsCompMask imask, SwsCompMask omask)
+static void asmgen_uop_frame(SwsAArch64Context *s, SwsCompMask imask, SwsCompMask omask)
 {
     asmgen_common_frame(s, imask, omask);
 
@@ -481,7 +480,7 @@ static void asmgen_op_frame(SwsAArch64Context *s, SwsCompMask imask, SwsCompMask
 
 /*********************************************************************/
 /* Vector register assignment. */
-static void init_vectors_cps(SwsAArch64Context *s, SwsAArch64OpRegs *regs)
+static void init_vectors_cps(SwsAArch64Context *s, SwsAArch64UOpRegs *regs)
 {
     regs->sl[ 0] = a64op_vec( 0);
     regs->sl[ 1] = a64op_vec( 1);
@@ -542,9 +541,9 @@ static void asmgen_process_cps(SwsAArch64Context *s, SwsCompMask mask)
 }
 
 /*********************************************************************/
-static void asmgen_op_cps(SwsAArch64Context *s, const SwsAArch64OpEntry *entry)
+static void asmgen_uop_cps(SwsAArch64Context *s, const SwsAArch64UOpEntry *entry)
 {
-    const SwsAArch64OpImplParams *p = &entry->params;
+    const SwsAArch64UOpImplParams *p = &entry->params;
     RasmContext *r = s->rctx;
 
     bool is_read = false;
@@ -567,7 +566,7 @@ static void asmgen_op_cps(SwsAArch64Context *s, const SwsAArch64OpEntry *entry)
     }
 
     rasm_func_begin(r, entry->name, true, !is_read);
-    asmgen_op_frame(s, is_read ? p->mask : 0, is_write ? p->mask : 0);
+    asmgen_uop_frame(s, is_read ? p->mask : 0, is_write ? p->mask : 0);
 
     /**
      * Set up vector register dimensions and reshape all vectors
@@ -609,35 +608,35 @@ static void asmgen_op_cps(SwsAArch64Context *s, const SwsAArch64OpEntry *entry)
 
     /* Emit uop kernel. */
     switch (p->uop) {
-    case SWS_UOP_READ_BIT:     asmgen_op_read_bit(s, p, &s->regs);     break;
-    case SWS_UOP_READ_NIBBLE:  asmgen_op_read_nibble(s, p, &s->regs);  break;
-    case SWS_UOP_READ_PACKED:  asmgen_op_read_packed(s, p, &s->regs);  break;
-    case SWS_UOP_READ_PLANAR:  asmgen_op_read_planar(s, p, &s->regs);  break;
-    case SWS_UOP_WRITE_BIT:    asmgen_op_write_bit(s, p, &s->regs);    break;
-    case SWS_UOP_WRITE_NIBBLE: asmgen_op_write_nibble(s, p, &s->regs); break;
-    case SWS_UOP_WRITE_PACKED: asmgen_op_write_packed(s, p, &s->regs); break;
-    case SWS_UOP_WRITE_PLANAR: asmgen_op_write_planar(s, p, &s->regs); break;
-    case SWS_UOP_SWAP_BYTES:   asmgen_op_swap_bytes(s, p, &s->regs);   break;
-    case SWS_UOP_PERMUTE:      asmgen_op_move(s, p, &s->regs);         break;
-    case SWS_UOP_COPY:         asmgen_op_move(s, p, &s->regs);         break;
-    case SWS_UOP_UNPACK:       asmgen_op_unpack(s, p, &s->regs);       break;
-    case SWS_UOP_PACK:         asmgen_op_pack(s, p, &s->regs);         break;
-    case SWS_UOP_LSHIFT:       asmgen_op_lshift(s, p, &s->regs);       break;
-    case SWS_UOP_RSHIFT:       asmgen_op_rshift(s, p, &s->regs);       break;
-    case SWS_UOP_CLEAR:        asmgen_op_clear(s, p, &s->regs);        break;
-    case SWS_UOP_TO_U8:        asmgen_op_convert(s, p, &s->regs);      break;
-    case SWS_UOP_TO_U16:       asmgen_op_convert(s, p, &s->regs);      break;
-    case SWS_UOP_TO_U32:       asmgen_op_convert(s, p, &s->regs);      break;
-    case SWS_UOP_TO_F32:       asmgen_op_convert(s, p, &s->regs);      break;
-    case SWS_UOP_EXPAND_PAIR:  asmgen_op_expand(s, p, &s->regs);       break;
-    case SWS_UOP_EXPAND_QUAD:  asmgen_op_expand(s, p, &s->regs);       break;
-    case SWS_UOP_ADD:          asmgen_op_add(s, p, &s->regs);          break;
-    case SWS_UOP_MIN:          asmgen_op_min(s, p, &s->regs);          break;
-    case SWS_UOP_MAX:          asmgen_op_max(s, p, &s->regs);          break;
-    case SWS_UOP_SCALE:        asmgen_op_scale(s, p, &s->regs);        break;
-    case SWS_UOP_LINEAR:       asmgen_op_linear(s, p, &s->regs);       break;
-    case SWS_UOP_LINEAR_FMA:   asmgen_op_linear(s, p, &s->regs);       break;
-    case SWS_UOP_DITHER:       asmgen_op_dither(s, p, &s->regs);       break;
+    case SWS_UOP_READ_BIT:     asmgen_uop_read_bit(s, p, &s->regs);     break;
+    case SWS_UOP_READ_NIBBLE:  asmgen_uop_read_nibble(s, p, &s->regs);  break;
+    case SWS_UOP_READ_PACKED:  asmgen_uop_read_packed(s, p, &s->regs);  break;
+    case SWS_UOP_READ_PLANAR:  asmgen_uop_read_planar(s, p, &s->regs);  break;
+    case SWS_UOP_WRITE_BIT:    asmgen_uop_write_bit(s, p, &s->regs);    break;
+    case SWS_UOP_WRITE_NIBBLE: asmgen_uop_write_nibble(s, p, &s->regs); break;
+    case SWS_UOP_WRITE_PACKED: asmgen_uop_write_packed(s, p, &s->regs); break;
+    case SWS_UOP_WRITE_PLANAR: asmgen_uop_write_planar(s, p, &s->regs); break;
+    case SWS_UOP_SWAP_BYTES:   asmgen_uop_swap_bytes(s, p, &s->regs);   break;
+    case SWS_UOP_PERMUTE:      asmgen_uop_move(s, p, &s->regs);         break;
+    case SWS_UOP_COPY:         asmgen_uop_move(s, p, &s->regs);         break;
+    case SWS_UOP_UNPACK:       asmgen_uop_unpack(s, p, &s->regs);       break;
+    case SWS_UOP_PACK:         asmgen_uop_pack(s, p, &s->regs);         break;
+    case SWS_UOP_LSHIFT:       asmgen_uop_lshift(s, p, &s->regs);       break;
+    case SWS_UOP_RSHIFT:       asmgen_uop_rshift(s, p, &s->regs);       break;
+    case SWS_UOP_CLEAR:        asmgen_uop_clear(s, p, &s->regs);        break;
+    case SWS_UOP_TO_U8:        asmgen_uop_convert(s, p, &s->regs);      break;
+    case SWS_UOP_TO_U16:       asmgen_uop_convert(s, p, &s->regs);      break;
+    case SWS_UOP_TO_U32:       asmgen_uop_convert(s, p, &s->regs);      break;
+    case SWS_UOP_TO_F32:       asmgen_uop_convert(s, p, &s->regs);      break;
+    case SWS_UOP_EXPAND_PAIR:  asmgen_uop_expand(s, p, &s->regs);       break;
+    case SWS_UOP_EXPAND_QUAD:  asmgen_uop_expand(s, p, &s->regs);       break;
+    case SWS_UOP_ADD:          asmgen_uop_add(s, p, &s->regs);          break;
+    case SWS_UOP_MIN:          asmgen_uop_min(s, p, &s->regs);          break;
+    case SWS_UOP_MAX:          asmgen_uop_max(s, p, &s->regs);          break;
+    case SWS_UOP_SCALE:        asmgen_uop_scale(s, p, &s->regs);        break;
+    case SWS_UOP_LINEAR:       asmgen_uop_linear(s, p, &s->regs);       break;
+    case SWS_UOP_LINEAR_FMA:   asmgen_uop_linear(s, p, &s->regs);       break;
+    case SWS_UOP_DITHER:       asmgen_uop_dither(s, p, &s->regs);       break;
     /* TODO implement SWS_UOP_SHUFFLE */
     default:
         break;
@@ -660,7 +659,7 @@ static void asmgen_op_cps(SwsAArch64Context *s, const SwsAArch64OpEntry *entry)
 
 /*********************************************************************/
 
-/* Generate all functions described by ops_entries.c */
+/* Generate all functions described by uops_entries.c */
 static int asmgen(void)
 {
     RasmContext *rctx = rasm_alloc();
@@ -679,10 +678,10 @@ static int asmgen(void)
     asmgen_process_cps(&s, SWS_COMP_ELEMS(3));
     asmgen_process_cps(&s, SWS_COMP_ELEMS(4));
 
-    /* Generate all functions from ops_entries.c using rasm. */
-    const SwsAArch64OpEntry *entries = ops_entries;
+    /* Generate all functions from uops_entries.c using rasm. */
+    const SwsAArch64UOpEntry *entries = uops_entries;
     while (entries->name) {
-        asmgen_op_cps(&s, entries++);
+        asmgen_uop_cps(&s, entries++);
         if (rctx->error) {
             ret = rctx->error;
             goto error;

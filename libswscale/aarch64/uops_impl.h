@@ -18,8 +18,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
-#ifndef SWSCALE_AARCH64_OPS_IMPL_H
-#define SWSCALE_AARCH64_OPS_IMPL_H
+#ifndef SWSCALE_AARCH64_UOPS_IMPL_H
+#define SWSCALE_AARCH64_UOPS_IMPL_H
 
 #include <assert.h>
 #include <stddef.h>
@@ -40,17 +40,17 @@ static inline uint16_t nibble_mask(SwsCompMask mask)
 }
 
 /**
- * SwsAArch64OpImplParams describes the parameters for an SwsUOpType
- * operation. It consists of simplified parameters from the SwsUOp structure,
- * with the purpose of being straight-forward to implement and execute.
+ * SwsAArch64UOpImplParams describes the parameters for one AArch64 uop.
+ * It consists of simplified parameters from the SwsUOp structure, with
+ * the purpose of being straight-forward to implement and execute.
  */
-typedef struct SwsAArch64OpImplParams {
+typedef struct SwsAArch64UOpImplParams {
     SwsUOpType          uop;
     SwsCompMask         mask;
     SwsPixelType        type;
     uint8_t block_size;
     SwsUOpParams par;
-} SwsAArch64OpImplParams;
+} SwsAArch64UOpImplParams;
 
 /* SwsCompMask-related helpers. */
 #define LOOP(mask, idx)                 \
@@ -70,7 +70,7 @@ static inline int linear_vreg_nelems(SwsPixelType type)
 }
 
 /* Compute number of vector registers needed to store all coefficients. */
-static inline int linear_num_vregs(const SwsAArch64OpImplParams *params)
+static inline int linear_num_vregs(const SwsAArch64UOpImplParams *params)
 {
     int count = 0;
     LOOP_MASK(params, i) {
@@ -86,7 +86,7 @@ static inline int linear_num_vregs(const SwsAArch64OpImplParams *params)
  * Number of bytes of private data consumed by each kernel; must match what
  * aarch64_setup() packs.
  */
-static inline int aarch64_priv_size(const SwsAArch64OpImplParams *params)
+static inline int aarch64_priv_size(const SwsAArch64UOpImplParams *params)
 {
     switch (params->uop) {
     case SWS_UOP_READ_BIT:
@@ -109,7 +109,7 @@ static inline int aarch64_priv_size(const SwsAArch64OpImplParams *params)
 }
 
 /**
- * These values will be used by ops_asmgen to access fields inside of
+ * These values will be used by uops_asmgen to access fields inside of
  * SwsOpExec and SwsOpImpl. The sizes are checked in aarch64/ops.c when
  * compiling for AArch64 to make sure there is no mismatch.
  */
@@ -121,4 +121,4 @@ static inline int aarch64_priv_size(const SwsAArch64OpImplParams *params)
 #define offsetof_impl_priv       8
 #define alignof_impl             8
 
-#endif /* SWSCALE_AARCH64_OPS_IMPL_H */
+#endif /* SWSCALE_AARCH64_UOPS_IMPL_H */

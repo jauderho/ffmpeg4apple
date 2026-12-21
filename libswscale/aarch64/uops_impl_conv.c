@@ -20,19 +20,19 @@
 
 /**
  * NOTE: This file is #include'd directly by both the NEON backend and
- *       the sws_ops_aarch64 tool.
+ *       the sws_uops_aarch64 tool.
  */
 
 #include "libavutil/error.h"
 
-#include "ops_impl.h"
+#include "uops_impl.h"
 
 /**
- * Convert SwsUOp to a SwsAArch64OpImplParams. Read the comments regarding
- * SwsAArch64OpImplParams in ops_impl.h for more information.
+ * Convert SwsUOp to a SwsAArch64UOpImplParams. Read the comments regarding
+ * SwsAArch64UOpImplParams in uops_impl.h for more information.
  */
 static void convert_to_aarch64_impl(const SwsUOp *uop, int block_size,
-                                    SwsAArch64OpImplParams *out)
+                                    SwsAArch64UOpImplParams *out)
 {
     out->uop = uop->uop;
     out->mask = uop->mask;
@@ -61,7 +61,7 @@ static void convert_to_aarch64_impl(const SwsUOp *uop, int block_size,
         break;
     }
     case SWS_UOP_LINEAR_FMA:
-        /* par.lin.exact is currently unused by asmgen_op_linear(). */
+        /* par.lin.exact is currently unused by asmgen_uop_linear(). */
         out->par.lin.exact = 0;
         break;
     default:
