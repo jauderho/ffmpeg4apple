@@ -1248,6 +1248,46 @@ fate-filter-scale-size-expr: CMD = $(SCALE_SIZE_PROBE) "testsrc2=s=160x90:r=1:d=
 # reset_sar scales the width by the input sample aspect ratio
 fate-filter-scale-size-sar: CMD = $(SCALE_SIZE_PROBE) "testsrc2=s=160x90:r=1:d=1,setsar=4/3,split=5[a][b][c][d][e];[a]scale=-1:90:reset_sar=1[out0];[b]scale=-1:90[out1];[c]scale=-2:45:reset_sar=1[out2];[d]scale=ih*dar:100*sar[out3];[e]scale=100:100:force_original_aspect_ratio=decrease:reset_sar=1[out4]"
 
+# frame sizes of a 160x90 input at 4 fps
+SCALE_FRAME_PROBE = probe -of compact=p=0 -show_entries frame=stream_index,width,height -f lavfi
+# 2 fps ref input, the size is evaluated for every 4 fps main frame
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SCALE_FILTER) += fate-filter-scale-ref-rate
+fate-filter-scale-ref-rate: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=2[m];testsrc2=s=64x48:r=2:d=2[r];[m][r]scale=eval=frame:w=rw+8*t:h=rh"
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SPLIT_FILTER SCALE_FILTER) += fate-filter-scale-ref-time
+fate-filter-scale-ref-time: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=1,split[m0][m1];testsrc2=s=64x48:r=4:d=1,split[r0][r1];[m0][r0]scale=eval=frame:w=rw+8*ref_t:h=rh[out0];[m1][r1]scale=eval=frame:w=rw:h=rh+16*ref_t[out1]"
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SCALE_FILTER) += fate-filter-scale-ref-timebase
+fate-filter-scale-ref-timebase: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=2[m];testsrc2=s=64x48:r=2:d=2[r];[m][r]scale=eval=frame:w=rw+8*ref_t:h=rh"
+
+# sizes that do not evaluate to an int are rejected
+FATE_SCALE_SIZE_INVALID = $(addprefix fate-filter-scale-size-, circular range)
+FATE_FILTER-$(call ALLYES, FFMPEG LAVFI_INDEV WRAPPED_AVFRAME_DECODER WRAPPED_AVFRAME_ENCODER NULL_MUXER TESTSRC2_FILTER SCALE_FILTER) += $(FATE_SCALE_SIZE_INVALID)
+$(FATE_SCALE_SIZE_INVALID): CMP = grep
+fate-filter-scale-size-circular: CMD = ffmpeg -f lavfi -i testsrc2=s=160x90:r=1:d=1,scale=oh:ow -f null -; test $$? -ne 0
+fate-filter-scale-size-circular: REF = Error when evaluating the expression .ow.
+fate-filter-scale-size-range: CMD = ffmpeg -f lavfi -i testsrc2=s=160x90:r=1:d=1,scale=1e10:1e10 -f null -; test $$? -ne 0
+fate-filter-scale-size-range: REF = Error when evaluating the expression .1e10.
+
+# rejected commands keep the size (parse error, self reference, ref
+# variable without a ref input, NaN, zero width)
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SENDCMD_FILTER SCALE_FILTER) += fate-filter-scale-cmd-reject
+fate-filter-scale-cmd-reject: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=2,sendcmd=c=0.25\ scale\ w\ foo(\\;0.5\ scale\ w\ ow*2\\;0.75\ scale\ h\ rh\\;1\ scale\ h\ 0/0\\;1.25\ scale\ w\ -1000\\;1.75\ scale\ w\ 80,scale=40:30"
+
+# a width that reads oh is evaluated once the height is known
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SPLIT_FILTER SCALE_FILTER) += fate-filter-scale-size-forward
+fate-filter-scale-size-forward: CMD = $(SCALE_SIZE_PROBE) "testsrc2=s=160x90:r=1:d=1,split[a][b];[a]scale=oh*2:50[out0];[b]scale=if(gt(a\,1)\,oh*16/9\,64):if(gt(a\,1)\,45\,ow*9/16)[out1]"
+
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SENDCMD_FILTER SCALE_FILTER) += fate-filter-scale-cmd-size fate-filter-scale-cmd-ref
+fate-filter-scale-cmd-size: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=1,sendcmd=c=0.25\ scale\ w\ 80\\;0.75\ scale\ height\ ow/2,scale=40:30"
+fate-filter-scale-cmd-ref: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=1,sendcmd=c=0.5\ scale\ w\ rw/2[m];testsrc2=s=64x48:r=4:d=1[r];[m][r]scale=rw:rh"
+
+# output continues after the ref input ends
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SCALE_FILTER) += fate-filter-scale-ref-eof
+fate-filter-scale-ref-eof: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=1[m];testsrc2=s=64x48:r=4:d=0.5[r];[m][r]scale=rw:rh"
+
+# input size halves after the first frame, only eval=frame follows it
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SPLIT_FILTER SCALE_FILTER) += fate-filter-scale-reinit
+fate-filter-scale-reinit: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=1,scale=eval=frame:w=if(lt(t\,0.25)\,160\,80):h=-1,split[a][b];[a]scale=iw/2:ih/2[out0];[b]scale=iw/2:ih/2:eval=frame[out1]"
+
 # Regression test: for a video narrower than one block and a reduced overlap,
 # dctdnoiz computed a processing width beyond the frame and accessed memory
 # outside of it. Verify that such a video is rejected for both block sizes,

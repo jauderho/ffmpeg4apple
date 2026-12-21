@@ -11,6 +11,11 @@ FATE_API-$(CONFIG_AMR_PARSER) += fate-api-amr-parser
 fate-api-amr-parser: $(APITESTSDIR)/api-amr-parser-test$(EXESUF)
 fate-api-amr-parser: CMD = run $(APITESTSDIR)/api-amr-parser-test$(EXESUF)
 
+FATE_API-$(CONFIG_DRA_PARSER) += fate-api-dra-parser
+fate-api-dra-parser: $(APITESTSDIR)/api-dra-parser-test$(EXESUF)
+fate-api-dra-parser: CMD = run $(APITESTSDIR)/api-dra-parser-test$(EXESUF)
+fate-api-dra-parser: CMP = null
+
 FATE_API-$(call ALLYES, LIBASTCENC_ENCODER LIBASTCENC_DECODER) += fate-api-astc-profile
 fate-api-astc-profile: $(APITESTSDIR)/api-astc-profile-test$(EXESUF)
 fate-api-astc-profile: CMD = run $(APITESTSDIR)/api-astc-profile-test$(EXESUF)
@@ -116,6 +121,10 @@ fate-lavf-flv: KEEP_FILES ?= 1
 fate-lavf-flv: CMP =
 fate-api-seek: CMD = run $(APITESTSDIR)/api-seek-test$(EXESUF) $(TARGET_PATH)/tests/data/lavf/lavf.flv 0 720
 fate-api-seek: CMP = null
+
+FATE_API-$(CONFIG_MPEGTS_MUXER) += fate-api-mpegts-dra
+fate-api-mpegts-dra: $(APITESTSDIR)/api-mpegts-dra-test$(EXESUF)
+fate-api-mpegts-dra: CMD = run $(APITESTSDIR)/api-mpegts-dra-test$(EXESUF)
 
 FATE_API-$(call ALLYES, MP4_MUXER ISMV_MUXER) += fate-api-movenc
 fate-api-movenc: $(APITESTSDIR)/api-movenc-test$(EXESUF)
