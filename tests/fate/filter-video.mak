@@ -1458,14 +1458,32 @@ fate-filter-scale-ref-time: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=
 FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SCALE_FILTER) += fate-filter-scale-ref-timebase
 fate-filter-scale-ref-timebase: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=2[m];testsrc2=s=64x48:r=2:d=2[r];[m][r]scale=eval=frame:w=rw+8*ref_t:h=rh"
 
-# sizes that do not evaluate to an int are rejected
-FATE_SCALE_SIZE_INVALID = $(addprefix fate-filter-scale-size-, circular range)
-FATE_FILTER-$(call ALLYES, FFMPEG LAVFI_INDEV WRAPPED_AVFRAME_DECODER WRAPPED_AVFRAME_ENCODER NULL_MUXER TESTSRC2_FILTER SCALE_FILTER) += $(FATE_SCALE_SIZE_INVALID)
+# n and ref_n start at 0, ref_n is the number of the ref frame in use
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SCALE_FILTER) += fate-filter-scale-frame-num
+fate-filter-scale-frame-num: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=2[m];testsrc2=s=64x48:r=2:d=2[r];[m][r]scale=eval=frame:w=100+n:h=50+ref_n"
+# the command runs when the inputs are resized, iw and rw are never equal in one frame pair
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SENDCMD_FILTER SPLIT_FILTER SCALE_FILTER) += fate-filter-scale-ref-cmd-resize
+fate-filter-scale-ref-cmd-resize: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=128x96:r=4:d=1,sendcmd=c=0.5\ scale@a\ w\ 64\,scale@b\ w\ 32\,scale@o\ h\ 24,split[a][b];[a]scale@a=128:96[m];[b]scale@b=64:48[r];[m][r]scale@o=2048/(iw-rw):48"
+# the main size and sample aspect ratio change together with the command
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SENDCMD_FILTER SCALE_FILTER) += fate-filter-scale-ref-cmd-resize-sar
+fate-filter-scale-ref-cmd-resize-sar: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=128x96:r=2:d=1,sendcmd=c=0.5\ scale@a\ w\ 32\,scale@o\ w\ -16,scale@a[m];testsrc2=s=64x16:r=2:d=1[r];[m][r]scale@o=32:rh:reset_sar=1"
+# the main frame is queued with its old size when the command drops the ref variable
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SENDCMD_FILTER CROP_FILTER SCALE_FILTER) += fate-filter-scale-ref-cmd-queued
+fate-filter-scale-ref-cmd-queued: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=128x96:r=1:d=1,crop@a[m];testsrc2=s=64x48:r=1:d=1,sendcmd=c=0\ crop@a\ w\ 64\,scale@o\ w\ iw[r];[m][r]scale@o=rw:ih:eval=frame"
+
+# sizes that do not evaluate to an int are rejected, ffprobe exits with 1
+FATE_SCALE_SIZE_INVALID = $(addprefix fate-filter-scale-size-, circular range range-width nan-width)
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SCALE_FILTER) += $(FATE_SCALE_SIZE_INVALID)
 $(FATE_SCALE_SIZE_INVALID): CMP = grep
-fate-filter-scale-size-circular: CMD = ffmpeg -f lavfi -i testsrc2=s=160x90:r=1:d=1,scale=oh:ow -f null -; test $$? -ne 0
-fate-filter-scale-size-circular: REF = Error when evaluating the expression .ow.
-fate-filter-scale-size-range: CMD = ffmpeg -f lavfi -i testsrc2=s=160x90:r=1:d=1,scale=1e10:1e10 -f null -; test $$? -ne 0
-fate-filter-scale-size-range: REF = Error when evaluating the expression .1e10.
+fate-filter-scale-size-circular: CMD = probe -f lavfi testsrc2=s=160x90:r=1:d=1,scale=oh:ow; test $$? -eq 1
+fate-filter-scale-size-circular: REF = Error when evaluating the size .oh:ow.
+fate-filter-scale-size-range: CMD = probe -f lavfi testsrc2=s=160x90:r=1:d=1,scale=1e10:1e10; test $$? -eq 1
+fate-filter-scale-size-range: REF = Error when evaluating the size .1e10:1e10.
+# only the width is out of range or NaN
+fate-filter-scale-size-range-width: CMD = probe -f lavfi testsrc2=s=160x90:r=1:d=1,scale=1e10:ow; test $$? -eq 1
+fate-filter-scale-size-range-width: REF = Error when evaluating the size .1e10:ow.
+fate-filter-scale-size-nan-width: CMD = probe -f lavfi testsrc2=s=160x90:r=1:d=1,scale=0/0:ow; test $$? -eq 1
+fate-filter-scale-size-nan-width: REF = Error when evaluating the size .0/0:ow.
 
 # rejected commands keep the size (parse error, self reference, ref
 # variable without a ref input, NaN, zero width)
@@ -1487,6 +1505,10 @@ fate-filter-scale-ref-eof: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=1
 # input size halves after the first frame, only eval=frame follows it
 FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER SPLIT_FILTER SCALE_FILTER) += fate-filter-scale-reinit
 fate-filter-scale-reinit: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=1,scale=eval=frame:w=if(lt(t\,0.25)\,160\,80):h=-1,split[a][b];[a]scale=iw/2:ih/2[out0];[b]scale=iw/2:ih/2:eval=frame[out1]"
+
+# the size fails to evaluate on the third frame, the output ends there
+FATE_FILTER_FFPROBE-$(call ALLYES, FFPROBE LAVFI_INDEV WRAPPED_AVFRAME_DECODER TESTSRC2_FILTER NULLSINK_FILTER SCALE2REF_FILTER) += fate-filter-scale2ref-eval-fail
+fate-filter-scale2ref-eval-fail: CMD = $(SCALE_FRAME_PROBE) "testsrc2=s=160x90:r=4:d=1[m];testsrc2=s=64x48:r=4:d=1[r];[m][r]scale2ref=eval=frame:w=if(gte(main_n\,2)\,0/0\,iw):h=ih[out0][s];[s]nullsink"
 
 # crop@s shrinks the input from 48x32 to 32x16 at 0.4 s, and null keeps the
 # link at the old size as buffersrc does, so only the frames show the change.
