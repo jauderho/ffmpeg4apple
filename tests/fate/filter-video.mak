@@ -43,6 +43,9 @@ fate-filter-w3fdif-complex: CMD = framecrc -flags bitexact -idct simple -i $(TAR
 
 FATE_FILTER_SAMPLES-$(call FILTERDEMDEC, W3FDIF, MPEGTS, MPEG2VIDEO) += $(FATE_W3FDIF)
 
+FATE_FILTER-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SCALE W3FDIF) += fate-filter-w3fdif-simple-16bit fate-filter-w3fdif-complex-16bit
+fate-filter-w3fdif-%-16bit: CMD = framecrc -lavfi "nullsrc=s=64x36:r=5:d=1,format=gray16,geq=if(lt(X\,32)\,64225+mod(37*X*X+101*Y*Y*Y+991*N*X\,1311)\,65535*gte(mod(37*X*X+101*Y*Y*Y+991*N*X\,97)\,48)),w3fdif=$(call FATE_TARGET_WORD,4),scale,format=gray16le" -flags +bitexact
+
 FATE_MCDEINT += fate-filter-mcdeint-fast
 fate-filter-mcdeint-fast: CMD = framecrc -flags bitexact -idct simple -i $(TARGET_SAMPLES)/mpeg2/mpeg2_field_encoding.ts -frames:v 30 -vf mcdeint=fast
 
@@ -307,6 +310,28 @@ fate-filter-thistogram-reverse-%: CMD = framecrc -lavfi "testsrc2=s=64x48:r=5:d=
 
 FATE_FILTER-$(call FILTERFRAMECRC, TESTSRC2 FORMAT HISTOGRAM) += fate-filter-histogram-overlay-alpha
 fate-filter-histogram-overlay-alpha: CMD = framecrc -lavfi testsrc2=s=65x49:r=1:d=1,format=yuva444p,histogram=components=15:display_mode=overlay,format=yuv444p -flags +bitexact
+
+FATE_VIBRANCE_ZERO = $(addprefix fate-filter-vibrance-zero-, gbrp gbrp16 rgb24 rgb48)
+FATE_FILTER-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SCALE SPLIT VIBRANCE) += $(FATE_VIBRANCE_ZERO)
+fate-filter-vibrance-zero-gbrp   fate-filter-vibrance-zero-rgb24: VIBRANCE_SRC = format=gbrp,geq=r=mod(37*X+101*Y\,256):g=mod(59*X+13*Y\,256):b=mod(7*X+83*Y\,256)
+fate-filter-vibrance-zero-gbrp16 fate-filter-vibrance-zero-rgb48: VIBRANCE_SRC = format=gbrp16,geq=r=mod(3701*X+10111*Y\,65536):g=mod(5903*X+1301*Y\,65536):b=mod(709*X+8311*Y\,65536)
+fate-filter-vibrance-zero-gbrp fate-filter-vibrance-zero-rgb24:   VIBRANCE_OUT = $(@:fate-filter-vibrance-zero-%=%)
+fate-filter-vibrance-zero-gbrp16 fate-filter-vibrance-zero-rgb48: VIBRANCE_OUT = $(@:fate-filter-vibrance-zero-%=%)le
+fate-filter-vibrance-zero-%: CMD = framecrc -filter_complex "nullsrc=s=64x48:r=1:d=1,$(VIBRANCE_SRC),scale,format=$(call FATE_TARGET_WORD,5),split[a][b];[a]scale,format=$(VIBRANCE_OUT)[in];[b]vibrance=0,scale,format=$(VIBRANCE_OUT)[out]" -map "[in]" -map "[out]" -flags +bitexact
+
+FATE_VIBRANCE_SRC = nullsrc=s=64x48:r=5:d=1,format=$(1),geq=r=$(2)*(1+4*mod(floor(X/4)\,4)):g=$(2)*(1+4*mod(floor(Y/4)\,4)):b=$(2)*(1+4*mod(floor(X/16)+floor(Y/16)+N\,4)),scale
+FATE_FILTER-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SCALE VIBRANCE) += fate-filter-vibrance-gbrp fate-filter-vibrance-gbrp16
+fate-filter-vibrance-gbrp: CMD = framecrc -lavfi "$(call FATE_VIBRANCE_SRC,gbrp,16),format=gbrp,vibrance=1.28" -flags +bitexact
+fate-filter-vibrance-gbrp16: CMD = framecrc -lavfi "$(call FATE_VIBRANCE_SRC,gbrp16,4112),format=gbrp16,vibrance=1.44,scale,format=gbrp16le" -flags +bitexact
+
+FATE_FILTER-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SCALE SPLIT VIBRANCE) += fate-filter-vibrance-shared-rgb24 fate-filter-vibrance-shared-rgb48
+fate-filter-vibrance-shared-rgb24: CMD = framecrc -filter_complex_threads 4 -filter_complex "$(call FATE_VIBRANCE_SRC,gbrp,16),format=rgb24,split[a][b];[b]vibrance=1.28[c]" -map "[a]" -map "[c]" -flags +bitexact
+fate-filter-vibrance-shared-rgb48: CMD = framecrc -filter_complex_threads 4 -filter_complex "$(call FATE_VIBRANCE_SRC,gbrp16,4112),format=rgb48,split[b][a];[b]vibrance=1.44,scale,format=rgb48le[d];[a]scale,format=rgb48le[c]" -map "[c]" -map "[d]" -flags +bitexact
+
+FATE_FILTER-$(call FILTERFRAMECRC, GRADIENTS FORMAT) += fate-filter-gradients-rgba
+fate-filter-gradients-rgba: CMD = framecrc -lavfi "gradients=s=32x24:r=1:d=1:speed=0:seed=1:n=2:c0=0x10ff5080:x0=4:y0=0:x1=20:y1=0:c1=0x705020ff,format=rgba" -flags +bitexact
+FATE_FILTER-$(call FILTERFRAMECRC, GRADIENTS FORMAT SCALE) += fate-filter-gradients-rgba64
+fate-filter-gradients-rgba64: CMD = framecrc -lavfi "gradients=s=32x24:r=1:d=1:speed=0:seed=1:n=2:c0=0x10ff5080:x0=4:y0=0:x1=20:y1=0:c1=0x705020ff,format=rgba64,scale,format=rgba64le" -flags +bitexact
 
 FATE_FILTER-$(call FILTERFRAMECRC, TESTSRC2 FORMAT WAVEFORM) += fate-filter-waveform-alpha
 fate-filter-waveform-alpha: CMD = framecrc -lavfi testsrc2=s=65x49:r=1:d=1,format=yuva444p,waveform=components=15:graticule=green,format=yuv444p -flags +bitexact

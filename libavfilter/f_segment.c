@@ -186,24 +186,14 @@ static int activate(AVFilterContext *ctx)
     FilterLink      *inl = ff_filter_link(inlink);
     SegmentContext *s = ctx->priv;
     AVFrame *frame = NULL;
-    int ret, status, nb_eofs = 0;
+    int ret, status, more;
     int64_t max_samples;
     int64_t diff;
     int64_t pts;
 
-    for (int i = s->current_point; i < s->nb_points; i++) {
-        status = ff_outlink_get_status(ctx->outputs[i]);
-        if (status == AVERROR_EOF)
-            nb_eofs++;
-        else if (status) {
-            ff_inlink_set_status(inlink, status);
-            return 0;
-        }
-    }
-    if (nb_eofs == s->nb_points - s->current_point) {
-        ff_inlink_set_status(inlink, AVERROR_EOF);
+    if (ff_outlinks_forward_status_back(ctx->outputs + s->current_point,
+                                        s->nb_points - s->current_point, inlink))
         return 0;
-    }
 
     switch (inlink->type) {
     case AVMEDIA_TYPE_VIDEO:
@@ -233,6 +223,7 @@ static int activate(AVFilterContext *ctx)
         return AVERROR_BUG;
     }
 
+    more = ret > 0 && ff_inlink_queued_frames(inlink);
     if (ret > 0) {
         s->last_pts = frame->pts;
         while (s->current_point < s->nb_points - 1 &&
@@ -260,7 +251,11 @@ static int activate(AVFilterContext *ctx)
         return 0;
     } else {
         for (int i = s->current_point; i < s->nb_points; i++) {
-            if (ff_outlink_frame_wanted(ctx->outputs[i]))
+            if (!ff_outlink_frame_wanted(ctx->outputs[i]))
+                continue;
+            if (more)
+                ff_filter_set_ready(ctx, 10);
+            else
                 ff_inlink_request_frame(inlink);
         }
         return 0;
