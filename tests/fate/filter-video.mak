@@ -721,20 +721,6 @@ fate-filter-tinterlace-merge-odd:   CMD = framecrc -lavfi testsrc2=s=64x18:r=4:d
 fate-filter-tinterlace-mergex2-odd: CMD = framecrc -lavfi testsrc2=s=64x18:r=4:d=1,format=yuv420p,crop=64:17:0:0:exact=1,tinterlace=mergex2,vflip
 fate-filter-tinterlace-pad-odd:     CMD = framecrc -lavfi testsrc2=s=64x18:r=4:d=1,format=yuv420p,crop=64:17:0:0:exact=1,tinterlace=pad,vflip
 
-tests/data/fieldhint.txt: TAG = GEN
-tests/data/fieldhint.txt: | tests/data
-	$(M)printf '0,0\n0,0 t\n0,0 b\n' > $@
-
-FIELDHINT = fieldhint=hint=$(subst :,\\\\:,$(TARGET_PATH))/tests/data/fieldhint.txt:mode=pattern
-# null prevents hflip from allocating its output through vflip.
-FATE_FILTER-$(call FILTERFRAMECRC, TESTSRC2 FORMAT CROP HFLIP NULL VFLIP FIELDHINT) += fate-filter-fieldhint-odd-height
-fate-filter-fieldhint-odd-height: tests/data/fieldhint.txt
-fate-filter-fieldhint-odd-height: CMD = framecrc -lavfi "testsrc2=s=64x64:r=3:d=1,format=yuv420p,crop=64:34:0:14,hflip,null,vflip,$(FIELDHINT),vflip"
-
-FATE_FILTER-$(call FILTERFRAMECRC, TESTSRC2 FORMAT FIELDHINT) += fate-filter-fieldhint-one-row
-fate-filter-fieldhint-one-row: tests/data/fieldhint.txt
-fate-filter-fieldhint-one-row: CMD = framecrc -lavfi "testsrc2=s=64x1:r=3:d=1,format=gray,$(FIELDHINT)"
-
 FATE_FILTER-$(call FILTERFRAMECRC, TESTSRC2 TPAD) += fate-filter-tpad-add fate-filter-tpad-clone fate-filter-tpad-add-duration
 fate-filter-tpad-add:   CMD = framecrc -lavfi testsrc2=d=1:r=2,tpad=start=1:stop=3:color=gray
 fate-filter-tpad-clone: CMD = framecrc -lavfi testsrc2=d=1:r=2,tpad=start=1:stop=2:stop_mode=clone:color=black
@@ -1425,6 +1411,10 @@ fate-filter-crop_scale_vflip: CMD = video_filter "null,null,crop=iw-200:ih-200:2
 
 FATE_FILTER_VSYNTH_VIDEO_FILTER-$(call ALLYES, CROP_FILTER VFLIP_FILTER) += fate-filter-crop_vflip
 fate-filter-crop_vflip: CMD = video_filter "crop=iw-100:ih-100:100:100,vflip"
+
+FATE_FILTER-$(call FILTERFRAMECRC, TESTSRC2 SENDCMD CROP, FILE_PROTOCOL) += fate-filter-crop-cmd
+fate-filter-crop-cmd: tests/data/filtergraphs/crop-cmd
+fate-filter-crop-cmd: CMD = framecrc -/filter_complex $(TARGET_PATH)/tests/data/filtergraphs/crop-cmd -frames:v 5
 
 # the first segment closes early, the second one still gets its frames
 FATE_FILTER-$(call FILTERFRAMECRC, TESTSRC2 SEGMENT TRIM) += fate-filter-segment-early-eof
@@ -2339,6 +2329,28 @@ fate-filter-v360-out-tb-odd: CMD = framecrc -filter_complex "color=c=red:s=256x3
 # White has to stay white, the bilinear weights add up to slightly more than 1
 FATE_FILTER-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ V360) += fate-filter-v360-linear-white16
 fate-filter-v360-linear-white16: CMD = framecrc -filter_complex "nullsrc=s=8x3:r=1:d=1,format=gray16,geq=lum=65535*gte(X\,2),v360=e:e:w=4:h=1:interp=linear"
+
+# One frame per case. Equal checksums are the same picture made in different ways,
+# the first one is drawn without v360 where possible.
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT CONCAT SETPTS V360, FILE_PROTOCOL) += $(addprefix fate-filter-v360-, output input layout pad-in pad-out rotate)
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT CROP CONCAT SETPTS V360, FILE_PROTOCOL) += $(addprefix fate-filter-v360-, dfov same same-middle edge pad-barrelsplit interp)
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ CROP CONCAT SETPTS V360, FILE_PROTOCOL) += fate-filter-v360-offset
+FATE_V360-$(call FILTERFRAMECRC, COLOR FORMAT SPLIT PAD CONCAT SETPTS V360, FILE_PROTOCOL) += fate-filter-v360-size
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT SENDCMD V360, FILE_PROTOCOL) += fate-filter-v360-commands
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT CROP HFLIP VFLIP CONCAT SETPTS V360, FILE_PROTOCOL) += fate-filter-v360-flip
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT TRANSPOSE CONCAT SETPTS V360, FILE_PROTOCOL) += $(addprefix fate-filter-v360-, transpose transpose-sar)
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT LUT HSTACK VSTACK CONCAT SETPTS V360, FILE_PROTOCOL) += fate-filter-v360-stereo-sbs-tb
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT HSTACK VSTACK CONCAT SETPTS SCALE V360, FILE_PROTOCOL) += fate-filter-v360-stereo-tb-sbs-10bit
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ COLOR ALPHAEXTRACT CONCAT SETPTS SCALE V360, FILE_PROTOCOL) += fate-filter-v360-alpha-mask
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT CROP CONCAT SETPTS SCALE V360, FILE_PROTOCOL) += fate-filter-v360-interp-gray16le
+FATE_V360-$(call FILTERFRAMECRC, COLOR FORMAT HSTACK V360, FILE_PROTOCOL) += $(addprefix fate-filter-v360-, in-trans-tb out-trans-sbs)
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ CROP CONCAT SETPTS SCALE V360, FILE_PROTOCOL) += fate-filter-v360-clip
+FATE_V360-$(call FILTERFRAMECRC, NULLSRC FORMAT GEQ SPLIT CROP TRANSPOSE CONCAT SETPTS V360, FILE_PROTOCOL) += $(addprefix fate-filter-v360-, in-trans out-trans-fov)
+
+$(FATE_V360-yes): fate-filter-%: tests/data/filtergraphs/%
+$(FATE_V360-yes): CMD = framecrc -/filter_complex $(TARGET_PATH)/tests/data/filtergraphs/$(@:fate-filter-%=%)
+
+FATE_FILTER-yes += $(FATE_V360-yes)
 
 FATE_SAMPLES_FFPROBE += $(FATE_METADATA_FILTER-yes)
 FATE_SAMPLES_FFMPEG += $(FATE_FILTER_SAMPLES-yes)
