@@ -210,7 +210,7 @@ static int collect_ops_compile(SwsContext *ctx, const SwsOpList *ops,
     if (!uops)
         return AVERROR(ENOMEM);
 
-    SwsUOpFlags flags = SWS_UOP_FLAG_PUNNING;
+    SwsUOpFlags flags = SWS_UOP_FLAG_PUN_FLOAT;
     ret = ff_sws_ops_translate(ctx, ops, flags, uops);
     if (ret == AVERROR(ENOTSUP)) {
         ret = 0;
@@ -254,7 +254,8 @@ static const SwsOpBackend backend_collect = {
 };
 
 /*********************************************************************/
-static int register_op(SwsContext *ctx, void *opaque, SwsOpList *ops)
+static int register_op(SwsContext *ctx, void *opaque, int threadnr,
+                       SwsOpList *ops)
 {
     /* Skip ops lists which include filtering, since this is still not
      * supported. */
@@ -484,17 +485,9 @@ int main(int argc, char *argv[])
     ctx->opaque = &s;
     ctx->threads = 0; /* use slice threading to speed up tree building */
 
-    static const SwsFlags flags_list[] = {
-        0,
-        SWS_ACCURATE_RND,   /* may insert extra 1x1 dither ops (for accurate rounding) */
-    };
-    for (int i = 0; i < FF_ARRAY_ELEMS(flags_list); i++) {
-        ctx->flags = flags_list[i];
-        ret = ff_sws_enum_op_lists(ctx, graph, NULL, AV_PIX_FMT_NONE,
-                                   AV_PIX_FMT_NONE, register_op);
-        if (ret < 0)
-            break;
-    }
+    ret = ff_sws_enum_op_lists(ctx, graph, NULL, NULL,
+                               ENUM_SCALE_ALL | ENUM_ROUNDING,
+                               register_op);
 
     /**
      * Generate a C file with all the unique function parameter entries

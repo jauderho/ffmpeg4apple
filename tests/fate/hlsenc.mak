@@ -193,17 +193,27 @@ fate-hls-id3-codecs: CMD = mkdir -p tests/data/fate/hls-id3-codecs.dir && \
         -y $(TARGET_PATH)/tests/data/fate/hls-id3-codecs.dir/out.m3u8 && \
     grep -o "CODECS=.*" tests/data/fate/hls-id3-codecs.dir/master.m3u8
 
+# Audio frames are encrypted after 16 bytes, and H.264 slices in 16 of every 160
+# bytes.
+fate-hls-sample-aes-aac: CMD = sample_aes $(SAMPLES)/aac/foo.aac 787 "" "23 352 1 0" "401 384 1 0"
+# The other two frames are only there for the parser.
+fate-hls-sample-aes-h264: CMD = sample_aes $(SAMPLES)/h264-conformance/SVA_NL2_E.264 2942 "-bsf:v setts=ts=N*48000 -f mpegts" \
+    "57 16 12 160" "1919 16 2 160"
+FATE_HLS_SAMPLE_AES-$(call FRAMECRC, HLS AAC DATA, AAC, AAC_PARSER DATA_MUXER CRYPTO_PROTOCOL) += fate-hls-sample-aes-aac
+FATE_HLS_SAMPLE_AES-$(call FRAMECRC, HLS H264 MPEGTS DATA, H264, H264_PARSER SETTS_BSF MPEGTS_MUXER DATA_MUXER CRYPTO_PROTOCOL) += fate-hls-sample-aes-h264
+FATE_HLSENC-yes += $(FATE_HLS_SAMPLE_AES-yes)
+
 FATE_SAMPLES_FFMPEG += $(FATE_HLSENC-yes)
 tests/data/hls-fmp4-cbcs.m3u8: TAG = GEN
 tests/data/hls-fmp4-cbcs.m3u8: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data
-	$(Q)printf '\000\021\042\063\104\125\146\167\210\231\252\273\314\335\356\377' > tests/data/hls-fmp4-cbcs.key
-	$(Q)printf '%s\n' hls-fmp4-cbcs.key '$(TARGET_PATH)/tests/data/hls-fmp4-cbcs.key' > tests/data/hls-fmp4-cbcs.keyinfo
 	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
         -stream_loop 1 -i $(TARGET_SAMPLES)/h264/dts_5frames.mkv -c:v copy \
         -hls_segment_type fmp4 -bitexact \
         -encryption_key 00112233445566778899aabbccddeeff \
         -encryption_kid 102132435465768798a9b8c7d6e5f4a3 \
-        -hls_key_info_file '$(TARGET_PATH)/tests/data/hls-fmp4-cbcs.keyinfo' \
+        -hls_enc true \
+        -hls_enc_key_uri hls-fmp4-cbcs.key \
+        -hls_enc_key_url $(TARGET_PATH)/tests/data/hls-fmp4-cbcs.key \
         -hls_fmp4_init_filename hls-fmp4-cbcs-init.mp4 \
         -hls_time 0.6 -hls_list_size 0 -f hls \
         $(TARGET_PATH)/tests/data/hls-fmp4-cbcs.m3u8 2>/dev/null

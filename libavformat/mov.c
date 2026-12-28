@@ -2074,6 +2074,7 @@ static int search_frag_timestamp(AVFormatContext *s, MOVFragmentIndex *frag_inde
     return a;
 }
 
+// Return a fragment index, or -1 when no entry is available.
 static int update_frag_index(MOVContext *c, int64_t offset)
 {
     int index, i;
@@ -2106,7 +2107,7 @@ static int update_frag_index(MOVContext *c, int64_t offset)
         MOVStreamContext *sc = c->fc->streams[i]->priv_data;
         if (sc->id < 0) {
             av_free(frag_stream_info);
-            return AVERROR_INVALIDDATA;
+            return -1;
         }
 
         frag_stream_info[i].id = sc->id;
@@ -4790,6 +4791,9 @@ static int64_t mov_media_sample_duration(const AVStream *st, int sample, int64_t
         return tts->duration;
     end = sample + 1 < sti->nb_index_entries ?
           sti->index_entries[sample + 1].timestamp : media_end;
+    /* The first fragment can start after a gap. */
+    if (sample + 1 == sc->stbl_index_entries && sample + 1 < sti->nb_index_entries)
+        end = FFMIN(end, sc->stbl_end);
     return FFMAX(0, av_sat_sub64(end, sti->index_entries[sample].timestamp));
 }
 
@@ -4964,7 +4968,7 @@ static int64_t mov_fragment_presentation_end(const MOVStreamContext *sc, const F
 static void mov_build_edit_timeline(MOVContext *mov, AVStream *st, int has_more)
 {
     MOVStreamContext *sc = st->priv_data;
-    const int64_t media_end = mov_media_end(sc);
+    int64_t media_end = mov_media_end(sc), track_end;
     FFStream *sti = ffstream(st);
     const AVIndexEntry *entries = sti->index_entries;
     int audio = st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO;
@@ -4980,6 +4984,14 @@ static void mov_build_edit_timeline(MOVContext *mov, AVStream *st, int has_more)
     const int fragmented = sc->stbl_index_entries < sti->nb_index_entries;
     int can_open = has_more && fragmented;
     int mapped_samples = 0;
+
+    /* A seek can read an earlier fragment after the last one indexed. */
+    if (fragmented) {
+        const int last = sti->nb_index_entries - 1;
+        media_end = FFMAX(media_end, av_sat_add64(entries[last].timestamp,
+                                                  mov_media_sample_duration(st, last, media_end)));
+    }
+    track_end = av_sat_add64(media_end, sc->dts_shift);
 
     sc->open_edit = NULL;
     sc->edit_read_end = INT64_MIN;
@@ -5010,14 +5022,14 @@ static void mov_build_edit_timeline(MOVContext *mov, AVStream *st, int has_more)
         // accumulated duration of all samples (ISO/IEC 14496-12:2026 8.6.6.1).
         // Specified for fragmented movies, but files flattened from them keep it.
         if (!authored_duration && start >= 0 && last)
-            duration = av_clip64(sc->track_end, 0, INT64_MAX - start);
+            duration = av_clip64(track_end, 0, INT64_MAX - start);
         /* Like QuickTime, the last media edit extends over the fragments. */
         if (extend) {
             /* Before the first fragment, the table's reordered tail counts. */
             int from = fragmented ? sc->stbl_index_entries : 0;
             int64_t end = video ? mov_fragment_presentation_end(sc, sti, from, sti->nb_index_entries,
-                                                                sc->track_end)
-                                : sc->track_end;
+                                                                track_end)
+                                : track_end;
             int64_t available = av_sat_sub64(end, start);
 
             if (fragment_media || available > duration) {
@@ -5452,6 +5464,8 @@ static int mov_build_index(MOVContext *mov, AVStream *st)
     unsigned int stps_index = 0;
     unsigned int i, j;
     uint64_t stream_size = 0;
+    int64_t first_pts = INT64_MAX, last_pts = INT64_MIN;
+    int reordered = 0;
 
     int ret = build_open_gop_key_points(st);
 
@@ -5588,6 +5602,12 @@ static int mov_build_index(MOVContext *mov, AVStream *st)
                             current_offset, current_dts, sample_size, distance, keyframe);
                     if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && sti->nb_index_entries < 100)
                         ff_rfps_add_frame(mov->fc, st, current_dts);
+                    if (sc->sample_offsets_count) {
+                        int64_t pts = mov_sample_pts(sc, sti, sti->nb_index_entries - 1);
+                        reordered |= pts < last_pts;
+                        first_pts = FFMIN(first_pts, pts);
+                        last_pts  = FFMAX(last_pts, pts);
+                    }
                 }
 
                 current_offset += sample_size;
@@ -5719,6 +5739,19 @@ static int mov_build_index(MOVContext *mov, AVStream *st)
         if (sc->tts_data) {
             st->start_time = av_sat_add64(st->start_time, sc->tts_data[0].offset);
         }
+    }
+
+    /* The deltas of reordered video need not add up to its presented duration.
+     * QuickTime can extend the last one to the end of the last frame. */
+    if (reordered && st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+        sc->stts_count && sc->tts_count == sti->nb_index_entries) {
+        /* Not with pictures before the first decode time: the deltas then
+         * end after the last frame. */
+        if (sc->track_end > last_pts && first_pts >= 0)
+            last_pts = sc->track_end;
+        else
+            last_pts = av_sat_add64(last_pts, sc->tts_data[sc->tts_count - 1].duration);
+        st->duration = sc->media_duration = av_sat_sub64(last_pts, first_pts);
     }
 
     mov_estimate_video_delay(mov, st);
@@ -6878,7 +6911,7 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
     int64_t dts = AV_NOPTS_VALUE, pts = AV_NOPTS_VALUE, prev_end;
     int data_offset = 0;
     unsigned entries, first_sample_flags = frag->flags;
-    int flags, distance, i;
+    int flags, distance, i, ret = 0;
     int64_t prev_dts = AV_NOPTS_VALUE, dts_origin;
     int next_frag_index = -1, index_entry_pos;
     size_t requested_size;
@@ -7166,6 +7199,11 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
             pts = AV_NOPTS_VALUE;
         }
 
+        if (av_sat_add64(dts, sample_duration) != dts + (uint64_t)sample_duration) {
+            ret = AVERROR_INVALIDDATA;
+            break;
+        }
+
         keyframe =
                 !(sample_flags & (MOV_FRAG_SAMPLE_FLAG_IS_NON_SYNC |
                                   MOV_FRAG_SAMPLE_FLAG_DEPENDS_YES));
@@ -7195,8 +7233,6 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
                 "size %u, distance %d, keyframe %d\n", st->index,
                 index_entry_pos, offset, dts, sample_size, distance, keyframe);
         distance++;
-        if (av_sat_add64(dts, sample_duration) != dts + (uint64_t)sample_duration)
-            return AVERROR_INVALIDDATA;
         dts += sample_duration;
         offset += sample_size;
         sc->data_size += sample_size;
@@ -7209,11 +7245,11 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
         }
     }
     dts = av_sat_sub64(dts, dts_origin);
-    if (frag_stream_info)
+    if (!ret && frag_stream_info)
         frag_stream_info->next_trun_dts = dts;
     if (i < entries) {
-        // EOF found before reading all entries.  Fix the hole this would
-        // leave in index_entries and tts_data
+        // Remove the unused reservation and retain any later indexed samples.
+        // This covers both a short read and a rejected sample.
         int gap = entries - i;
         memmove(sti->index_entries + index_entry_pos,
                 sti->index_entries + index_entry_pos + gap,
@@ -7231,6 +7267,9 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
 
         sti->nb_index_entries -= gap;
         sc->tts_count -= gap;
+        sc->stts_count -= gap;
+        if (flags & MOV_TRUN_SAMPLE_CTS)
+            sc->ctts_count -= gap;
         if (sc->cenc.sample_frags)
             sc->cenc.sample_frags_count -= gap;
         if (index_entry_pos < sc->current.index)
@@ -7268,6 +7307,9 @@ static int mov_read_trun(MOVContext *c, AVIOContext *pb, MOVAtom atom)
     // be incremented by the number of entries inserted.
     fix_frag_index_entries(&c->frag_index, next_frag_index,
                            frag->track_id, entries);
+
+    if (ret < 0)
+        return ret;
 
     if (pb->eof_reached) {
         av_log(c->fc, AV_LOG_WARNING, "reached eof, corrupted TRUN atom\n");
@@ -14066,9 +14108,9 @@ static int mov_audio_trim(MOVContext *mov, AVStream *st, AVPacket *pkt,
     }
     if (!ends || rate <= 0)
         return 0;
-    /* A short final block can occupy a full slot in the sample table. */
-    if (!full || !ff_mov_has_variable_frame_size(st->codecpar->codec_id))
-        full = FFMAX(full, av_rescale_rnd(duration, rate, sc->time_scale, AV_ROUND_DOWN));
+    /* The table duration is a fallback when no coded sample count is available. */
+    if (full <= 0)
+        full = av_rescale_rnd(duration, rate, sc->time_scale, AV_ROUND_DOWN);
     if (full <= 0)
         return 0;
 
