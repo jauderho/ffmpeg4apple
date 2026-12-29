@@ -30,6 +30,7 @@
  ***************************************************************************/
 
 #include "libavutil/attributes.h"
+#include "libavutil/macros.h"
 #include "rational64.h"
 
 typedef struct SwsContext       SwsContext;
@@ -274,6 +275,20 @@ typedef struct SwsClearUOp {
     SwsCompMask zero; /* mask of coefficients equal to all 0s */
 } SwsClearUOp;
 
+typedef struct SwsVec4UOp {
+    int8_t indices[4];  /* indices inside packed data.vec4, or -1 for zero */
+} SwsVec4UOp;
+
+static inline int ff_sws_vec4_count(const SwsVec4UOp *vec4, SwsCompMask mask)
+{
+    int count = 0;
+    for (int i = 0; i < 4; i++) {
+        if (SWS_COMP_TEST(mask, i))
+            count = FFMAX(count, vec4->indices[i] + 1);
+    }
+    return count;
+}
+
 typedef struct SwsLinearUOp {
     uint32_t one;  /* mask of coefficients equal to one */
     uint32_t zero; /* mask of coefficients equal to zero */
@@ -306,6 +321,7 @@ typedef union SwsUOpParams {
     SwsShiftUOp     shift;
     SwsMoveUOp      move; /* for SWS_UOP_PERMUTE and SWS_UOP_COPY */
     SwsPackUOp      pack;
+    SwsVec4UOp      vec4;
     SwsClearUOp     clear;
     SwsLinearUOp    lin;
     SwsDitherUOp    dither;
