@@ -447,6 +447,7 @@ int ff_h264_update_thread_context(AVCodecContext *dst,
     h->height_from_caller   = h1->height_from_caller;
     h->first_field          = h1->first_field;
     h->missing_fields       = h1->missing_fields;
+    h->prev_interlaced_frame = h1->prev_interlaced_frame;
     h->picture_structure    = h1->picture_structure;
     h->mb_aff_frame         = h1->mb_aff_frame;
     h->droppable            = h1->droppable;
@@ -501,6 +502,7 @@ int ff_h264_update_thread_context(AVCodecContext *dst,
         return ret;
 
     h->sei.common.unregistered.x264_build = h1->sei.common.unregistered.x264_build;
+    h->sei.picture_timing = h1->sei.picture_timing;
 
     if (!h->cur_pic_ptr)
         return 0;

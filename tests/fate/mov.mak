@@ -93,6 +93,12 @@ fate-ffprobe-show-groups-tmcd: CMD = probe -v error -select_streams v:0 -show_st
     -show_entries stream_group=:stream_group_disposition=:stream_group_tags=:stream_group_components=:stream_group_stream_disposition=:stream_group_stream_tags=:stream_group_stream_side_data=:stream=index \
     -of compact $(TARGET_SAMPLES)/mov/fcp_export8-236.mov
 
+# Start the first tmcd edit 275 ticks (2.75 frames) into its sample.
+FATE_MOV_FFPROBE-$(call ALLYES, MOV_DEMUXER FILE_PROTOCOL) += fate-mov-tmcd-edit
+fate-mov-tmcd-edit: CMD = tmp="$$outfile.mov" && cleanfiles="$$cleanfiles $$tmp" && \
+    cp "$(SAMPLES)/mov/fcp_export8-236.mov" "$$tmp" && patch_bytes "$$tmp" 2047 "\001\023" && \
+    probe -v error -nofind_stream_info -select_streams v:0 -show_entries stream_tags=timecode -of compact "$$(target_path "$$tmp")"
+
 # The two-channel sample entry alone says nothing about the decoded layout.
 FATE_MOV_FFPROBE-$(call ALLYES, MOV_DEMUXER FILE_PROTOCOL) += fate-mov-aac-probe-free-channels
 fate-mov-aac-probe-free-channels: CMD = \
@@ -831,16 +837,33 @@ fate-mov-pcm-delay-moov: CMD = transcode wav $(TARGET_PATH)/tests/data/asynth-44
   "-t 0.05 -c:a pcm_s16le -movflags +delay_moov -frag_duration 25000" "-c:a copy" "-show_entries stream=duration_ts,nb_frames"
 
 # avif muxing - still image with 1 item.
-FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, AVIF OBU, AV1_DECODER AV1_PARSER) \
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, AVIF OBU, AV1_DECODER AV1_PARSER MOV_DEMUXER) \
                            += fate-mov-avif-mux-still-image-1-item
 fate-mov-avif-mux-still-image-1-item: CMD = stream_remux obu $(TARGET_SAMPLES)/av1/still_picture_rgb.obu "" avif \
-  "" "-c:v av1" "-c:v copy"
+  "-color_primaries bt2020 -colorspace bt2020nc -color_range tv" "-c:v av1" "-c:v copy"
 
 # Loop a color tile and its alpha tile to exercise animated AVIF track headers.
+# Colour tags on the alpha track must not produce a colr box.
 FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, AVIF MOV, AV1_DECODER AV1_PARSER) \
                            += fate-mov-avif-mux-animated-alpha
 fate-mov-avif-mux-animated-alpha: CMD = stream_remux mov $(TARGET_SAMPLES)/avif/gain_map_alpha_grid.avif \
-  "-c:v av1 -stream_loop 1" avif "-map 0:0 -map 0:12" "-c:v av1" "-map 0 -c:v copy"
+  "-c:v av1 -stream_loop 1" avif "-map 0:0 -map 0:12 -color_primaries:v:1 bt709 -color_trc:v:1 bt709 -colorspace:v:1 bt709" \
+  "-c:v av1" "-map 0 -c:v copy"
+
+# av1_metadata drops extradata. Use the first packet for av1C and the coded
+# transfer and range for both the primary item and track.
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, AVIF MOV, AV1_DECODER AV1_PARSER AV1_METADATA_BSF) \
+                           += fate-mov-avif-colr-fallback
+fate-mov-avif-colr-fallback: CMD = stream_remux mov $(TARGET_SAMPLES)/avif/still_image.avif \
+  "-c:v av1 -stream_loop 1" avif "-map 0:v:0 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc \
+  -color_range pc -bsf:v av1_metadata=transfer_characteristics=1" "-c:v av1" "-map 0 -c:v copy" \
+  "-of compact -show_entries stream=color_range,color_space,color_transfer,color_primaries"
+
+# Changing operating parameters must not add sample descriptions in AVIF
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, AVIF MOV, IVF_DEMUXER AV1_DECODER AV1_PARSER EXTRACT_EXTRADATA_BSF) \
+                           += fate-mov-avif-single-stsd
+fate-mov-avif-single-stsd: CMD = stream_remux ivf $(TARGET_SAMPLES)/av1/seq_hdr_op_param_info.ivf "-c:v av1" avif \
+    "-bsf:v extract_extradata -frames:v 3" "-c:v av1" "-c:v copy"
 
 # avif demuxing - still image with 1 item.
 FATE_MOV_FFMPEG_SAMPLES-$(call FRAMECRC, MOV, AV1, AV1_PARSER) \
