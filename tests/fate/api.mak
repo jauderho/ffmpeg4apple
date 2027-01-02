@@ -84,6 +84,21 @@ fate-api-band: $(APITESTSDIR)/api-band-test$(EXESUF)
 fate-api-band: CMD = run $(APITESTSDIR)/api-band-test$(EXESUF) $(TARGET_SAMPLES)/mpeg4/resize_down-up.h263
 fate-api-band: CMP = null
 
+FATE_API_NEGATIVE_STRIDE-$(call DEMDEC, VC1, VC1, VC1_PARSER EXTRACT_EXTRADATA_BSF) += fate-api-negative-stride-vc1
+FATE_API_NEGATIVE_STRIDE-$(call DEMDEC, RM, RV30, RV34_PARSER) += fate-api-negative-stride-rv30
+FATE_API_NEGATIVE_STRIDE-$(call DEMDEC, H264, H264, H264_PARSER) += fate-api-negative-stride-h264
+FATE_API_NEGATIVE_STRIDE-$(call DEMDEC, MOV, H264) += fate-api-negative-stride-h264-444
+FATE_API_NEGATIVE_STRIDE-$(call DEMDEC, MOV, SVQ3, ZLIB) += fate-api-negative-stride-svq3
+
+fate-api-negative-stride-vc1: SRC = vc1/SA00040.vc1
+fate-api-negative-stride-rv30: SRC = real/rv30.rm
+fate-api-negative-stride-h264: SRC = h264-conformance/CAPAMA3_Sand_F.264
+fate-api-negative-stride-h264-444: SRC = mov/test_iibbibb.mp4
+fate-api-negative-stride-svq3: SRC = svq3/svq3_watermark.mov
+$(FATE_API_NEGATIVE_STRIDE-yes): $(APITESTSDIR)/api-h264-test$(EXESUF)
+$(FATE_API_NEGATIVE_STRIDE-yes): CMD = run $(APITESTSDIR)/api-h264-test$(EXESUF) $(TARGET_SAMPLES)/$(SRC) bottom_up
+FATE_API_SAMPLES-yes += $(FATE_API_NEGATIVE_STRIDE-yes)
+
 FATE_API_SAMPLES-$(call DEMDEC, H264, H264, H264_PARSER) += fate-api-h264
 fate-api-h264: $(APITESTSDIR)/api-h264-test$(EXESUF)
 fate-api-h264: CMD = run $(APITESTSDIR)/api-h264-test$(EXESUF) $(TARGET_SAMPLES)/h264-conformance/SVA_NL2_E.264

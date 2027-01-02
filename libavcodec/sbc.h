@@ -46,6 +46,8 @@
 #define SBC_FREQ_44100  0x02
 #define SBC_FREQ_48000  0x03
 
+static const int sbc_samplerates[] = { 16000, 32000, 44100, 48000, 0 };
+
 /* blocks */
 #define SBC_BLK_4       0x00
 #define SBC_BLK_8       0x01
@@ -71,7 +73,7 @@
 #define MSBC_SYNCWORD  0xAD
 
 /* extra bits of precision for the synthesis filter input data */
-#define SBCDEC_FIXED_EXTRA_BITS 2
+#define SBCDEC_FIXED_EXTRA_BITS 10
 
 /*
  * Enforce 16 byte alignment for the data, which is supposed to be used

@@ -33,15 +33,16 @@
 #include "avcodec.h"
 #include "codec_internal.h"
 #include "decode.h"
+#include "get_bits.h"
 #include "libavutil/channel_layout.h"
-#include "libavutil/intreadwrite.h"
 #include "libavutil/mem_internal.h"
 #include "sbc.h"
 #include "sbcdec_data.h"
 
 struct sbc_decoder_state {
-    int32_t V[2][170];
-    int offset[2][16];
+    int subbands, channels;
+    /* matrix output for up to 16 blocks after the last 9, newest first */
+    int32_t V[2][16 + 9][16];
 };
 
 typedef struct SBCDecContext {
@@ -51,7 +52,8 @@ typedef struct SBCDecContext {
 
 /*
  * Unpacks a SBC frame at the beginning of the stream in data,
- * which has at most len bytes into frame.
+ * which has at most len bytes into frame. The data must be followed
+ * by AV_INPUT_BUFFER_PADDING_SIZE bytes of padding.
  * Returns the length in bytes of the packed frame, or a negative
  * value on error. The error codes are:
  *
@@ -70,9 +72,9 @@ static int sbc_unpack_frame(const uint8_t *data, struct sbc_frame *frame,
     int crc_pos;
     int32_t temp;
 
+    GetBitContext gb;
     uint32_t audio_sample;
-    int ch, sb, blk, bit;   /* channel, subband, block and bit standard
-                               counters */
+    int ch, sb, blk;        /* channel, subband and block counters */
     int bits[2][8];         /* bits distribution */
     uint32_t levels[2][8];  /* levels derived from that */
 
@@ -158,6 +160,10 @@ static int sbc_unpack_frame(const uint8_t *data, struct sbc_frame *frame,
             levels[ch][sb] = (1 << bits[ch][sb]) - 1;
     }
 
+    /* No frame is longer than 524 bytes, but a packet can have many frames */
+    init_get_bits8(&gb, data, FFMIN(len, 524));
+    skip_bits(&gb, consumed);
+
     for (blk = 0; blk < frame->blocks; blk++) {
         for (ch = 0; ch < frame->channels; ch++) {
             for (sb = 0; sb < frame->subbands; sb++) {
@@ -171,16 +177,7 @@ static int sbc_unpack_frame(const uint8_t *data, struct sbc_frame *frame,
                 shift = frame->scale_factor[ch][sb] +
                         1 + SBCDEC_FIXED_EXTRA_BITS;
 
-                audio_sample = 0;
-                for (bit = 0; bit < bits[ch][sb]; bit++) {
-                    if (consumed > len * 8)
-                        return -1;
-
-                    if ((data[consumed >> 3] >> (7 - (consumed & 0x7))) & 0x01)
-                        audio_sample |= 1 << (bits[ch][sb] - bit - 1);
-
-                    consumed++;
-                }
+                audio_sample = get_bits(&gb, bits[ch][sb]);
 
                 frame->sb_sample[blk][ch][sb] = (int32_t)
                     (((((uint64_t) audio_sample << 1) | 1) << shift) /
@@ -188,6 +185,9 @@ static int sbc_unpack_frame(const uint8_t *data, struct sbc_frame *frame,
             }
         }
     }
+
+    if (get_bits_left(&gb) < 0)
+        return -1;
 
     if (frame->mode == JOINT_STEREO) {
         for (blk = 0; blk < frame->blocks; blk++) {
@@ -204,135 +204,93 @@ static int sbc_unpack_frame(const uint8_t *data, struct sbc_frame *frame,
         }
     }
 
-    if ((consumed & 0x7) != 0)
-        consumed += 8 - (consumed & 0x7);
-
-    return consumed >> 3;
+    return (get_bits_count(&gb) + 7) >> 3;
 }
 
-static inline void sbc_synthesize_four(struct sbc_decoder_state *state,
-                                       struct sbc_frame *frame,
-                                       int ch, int blk, AVFrame *output_frame)
+static av_always_inline void sbc_synthesize(struct sbc_decoder_state *state,
+                                            const struct sbc_frame *frame,
+                                            AVFrame *output_frame, int subbands)
 {
-    int i, k, idx;
-    int32_t *v = state->V[ch];
-    int *offset = state->offset[ch];
+    const int half = subbands / 2, step = 8 / subbands;
+    const int32_t *proto_m0 = subbands == 4 ? sbc_proto_4_40m0 : sbc_proto_8_80m0;
+    const int32_t *proto_m1 = subbands == 4 ? sbc_proto_4_40m1 : sbc_proto_8_80m1;
+    /* window precision plus sample precision, minus log2 of the window gain */
+    const int shift = SBCDEC_FIXED_EXTRA_BITS + (subbands == 4 ? 29 - 2 : 32 - 3);
 
-    for (i = 0; i < 8; i++) {
-        /* Shifting */
-        offset[i]--;
-        if (offset[i] < 0) {
-            offset[i] = 79;
-            memcpy(v + 80, v, 9 * sizeof(*v));
+    for (int ch = 0; ch < frame->channels; ch++) {
+        int16_t *out = (int16_t *)output_frame->data[ch];
+        int32_t (*v)[16] = state->V[ch] + frame->blocks;
+
+        memmove(v, state->V[ch], 9 * sizeof(*v));
+
+        for (int blk = 0; blk < frame->blocks; blk++) {
+            const int32_t *s = frame->sb_sample[blk][ch];
+            int32_t t[2][4];
+
+            v--;
+
+            /* Odd matrix rows are antisymmetric, even ones are symmetric */
+            for (int i = 0; i < half; i++) {
+                t[0][i] = s[i] + s[subbands - 1 - i];
+                t[1][i] = s[i] - s[subbands - 1 - i];
+            }
+
+            /* The other rows are equal or opposite to these, or zero */
+            for (int i = 1; i <= half; i++) {
+                const int32_t *m = synmatrix[i * step - 1];
+                int64_t a = 0, b = 0;
+
+                for (int j = 0; j < half; j++) {
+                    a += (int64_t)m[j]     * t[i & 1][j];
+                    b += (int64_t)m[j + 4] * t[i & 1][j];
+                }
+
+                v[0][half + i] = ((1 << 26) + a) >> 27;
+                v[0][half - i] = ((1 << 26) - a) >> 27;
+                v[0][subbands + i] =
+                v[0][2 * subbands - i] = ((1 << 26) + b) >> 27;
+            }
+
+            for (int i = 0; i < subbands; i++) {
+                int64_t sum = INT64_C(1) << (shift - 1);
+
+                for (int j = 0; j < 5; j++) {
+                    if (i != half) /* this row is zero */
+                        sum += (int64_t)v[2 * j][i] * proto_m0[5 * i + j];
+                    sum += (int64_t)v[2 * j + 1][subbands + i] * proto_m1[5 * i + j];
+                }
+
+                *out++ = av_clip_int16(sum >> shift);
+            }
         }
-
-        /* Distribute the new matrix value to the shifted position */
-        v[offset[i]] =
-            (int)( (unsigned)synmatrix4[i][0] * frame->sb_sample[blk][ch][0] +
-                   (unsigned)synmatrix4[i][1] * frame->sb_sample[blk][ch][1] +
-                   (unsigned)synmatrix4[i][2] * frame->sb_sample[blk][ch][2] +
-                   (unsigned)synmatrix4[i][3] * frame->sb_sample[blk][ch][3] ) >> 15;
-    }
-
-    /* Compute the samples */
-    for (idx = 0, i = 0; i < 4; i++, idx += 5) {
-        k = (i + 4) & 0xf;
-
-        /* Store in output, Q0 */
-        AV_WN16A(&output_frame->data[ch][blk * 8 + i * 2], av_clip_int16(
-         (int)( (unsigned)v[offset[i] + 0] * sbc_proto_4_40m0[idx + 0] +
-                (unsigned)v[offset[k] + 1] * sbc_proto_4_40m1[idx + 0] +
-                (unsigned)v[offset[i] + 2] * sbc_proto_4_40m0[idx + 1] +
-                (unsigned)v[offset[k] + 3] * sbc_proto_4_40m1[idx + 1] +
-                (unsigned)v[offset[i] + 4] * sbc_proto_4_40m0[idx + 2] +
-                (unsigned)v[offset[k] + 5] * sbc_proto_4_40m1[idx + 2] +
-                (unsigned)v[offset[i] + 6] * sbc_proto_4_40m0[idx + 3] +
-                (unsigned)v[offset[k] + 7] * sbc_proto_4_40m1[idx + 3] +
-                (unsigned)v[offset[i] + 8] * sbc_proto_4_40m0[idx + 4] +
-                (unsigned)v[offset[k] + 9] * sbc_proto_4_40m1[idx + 4] ) >> 15));
-    }
-}
-
-static inline void sbc_synthesize_eight(struct sbc_decoder_state *state,
-                                        struct sbc_frame *frame,
-                                        int ch, int blk, AVFrame *output_frame)
-{
-    int i, k, idx;
-    int32_t *v = state->V[ch];
-    int *offset = state->offset[ch];
-
-    for (i = 0; i < 16; i++) {
-        /* Shifting */
-        offset[i]--;
-        if (offset[i] < 0) {
-            offset[i] = 159;
-            memcpy(v + 160, v, 9 * sizeof(*v));
-        }
-
-        /* Distribute the new matrix value to the shifted position */
-        v[offset[i]] =
-             (int)( (unsigned)synmatrix8[i][0] * frame->sb_sample[blk][ch][0] +
-                    (unsigned)synmatrix8[i][1] * frame->sb_sample[blk][ch][1] +
-                    (unsigned)synmatrix8[i][2] * frame->sb_sample[blk][ch][2] +
-                    (unsigned)synmatrix8[i][3] * frame->sb_sample[blk][ch][3] +
-                    (unsigned)synmatrix8[i][4] * frame->sb_sample[blk][ch][4] +
-                    (unsigned)synmatrix8[i][5] * frame->sb_sample[blk][ch][5] +
-                    (unsigned)synmatrix8[i][6] * frame->sb_sample[blk][ch][6] +
-                    (unsigned)synmatrix8[i][7] * frame->sb_sample[blk][ch][7] ) >> 15;
-    }
-
-    /* Compute the samples */
-    for (idx = 0, i = 0; i < 8; i++, idx += 5) {
-        k = (i + 8) & 0xf;
-
-        /* Store in output, Q0 */
-        AV_WN16A(&output_frame->data[ch][blk * 16 + i * 2], av_clip_int16(
-         (int)( (unsigned)v[offset[i] + 0] * sbc_proto_8_80m0[idx + 0] +
-                (unsigned)v[offset[k] + 1] * sbc_proto_8_80m1[idx + 0] +
-                (unsigned)v[offset[i] + 2] * sbc_proto_8_80m0[idx + 1] +
-                (unsigned)v[offset[k] + 3] * sbc_proto_8_80m1[idx + 1] +
-                (unsigned)v[offset[i] + 4] * sbc_proto_8_80m0[idx + 2] +
-                (unsigned)v[offset[k] + 5] * sbc_proto_8_80m1[idx + 2] +
-                (unsigned)v[offset[i] + 6] * sbc_proto_8_80m0[idx + 3] +
-                (unsigned)v[offset[k] + 7] * sbc_proto_8_80m1[idx + 3] +
-                (unsigned)v[offset[i] + 8] * sbc_proto_8_80m0[idx + 4] +
-                (unsigned)v[offset[k] + 9] * sbc_proto_8_80m1[idx + 4] ) >> 15));
     }
 }
 
 static void sbc_synthesize_audio(struct sbc_decoder_state *state,
-                                 struct sbc_frame *frame, AVFrame *output_frame)
+                                 const struct sbc_frame *frame, AVFrame *output_frame)
 {
-    int ch, blk;
-
-    switch (frame->subbands) {
-    case 4:
-        for (ch = 0; ch < frame->channels; ch++)
-            for (blk = 0; blk < frame->blocks; blk++)
-                sbc_synthesize_four(state, frame, ch, blk, output_frame);
-        break;
-
-    case 8:
-        for (ch = 0; ch < frame->channels; ch++)
-            for (blk = 0; blk < frame->blocks; blk++)
-                sbc_synthesize_eight(state, frame, ch, blk, output_frame);
-        break;
+    /* A new configuration starts with an empty history */
+    if (state->subbands != frame->subbands ||
+        state->channels != frame->channels) {
+        memset(state->V, 0, sizeof(state->V));
+        state->subbands = frame->subbands;
+        state->channels = frame->channels;
     }
+
+    if (frame->subbands == 4)
+        sbc_synthesize(state, frame, output_frame, 4);
+    else
+        sbc_synthesize(state, frame, output_frame, 8);
 }
 
 static av_cold int sbc_decode_init(AVCodecContext *avctx)
 {
     SBCDecContext *sbc = avctx->priv_data;
-    int i, ch;
 
     avctx->sample_fmt = AV_SAMPLE_FMT_S16P;
 
     sbc->frame.crc_ctx = av_crc_get_table(AV_CRC_8_EBU);
 
-    memset(sbc->dsp.V, 0, sizeof(sbc->dsp.V));
-    for (ch = 0; ch < 2; ch++)
-        for (i = 0; i < FF_ARRAY_ELEMS(sbc->dsp.offset[0]); i++)
-            sbc->dsp.offset[ch][i] = (10 * i + 10);
     return 0;
 }
 
@@ -346,6 +304,7 @@ static int sbc_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     if (frame_length <= 0)
         return frame_length;
 
+    avctx->sample_rate = sbc_samplerates[sbc->frame.frequency];
     av_channel_layout_uninit(&avctx->ch_layout);
     avctx->ch_layout.order       = AV_CHANNEL_ORDER_UNSPEC;
     avctx->ch_layout.nb_channels = sbc->frame.channels;
@@ -361,6 +320,14 @@ static int sbc_decode_frame(AVCodecContext *avctx, AVFrame *frame,
     return frame_length;
 }
 
+static av_cold void sbc_decode_flush(AVCodecContext *avctx)
+{
+    SBCDecContext *sbc = avctx->priv_data;
+
+    /* The next frame starts with an empty history */
+    sbc->dsp.subbands = 0;
+}
+
 const FFCodec ff_sbc_decoder = {
     .p.name                = "sbc",
     CODEC_LONG_NAME("SBC (low-complexity subband codec)"),
@@ -369,5 +336,6 @@ const FFCodec ff_sbc_decoder = {
     .priv_data_size        = sizeof(SBCDecContext),
     .init                  = sbc_decode_init,
     FF_CODEC_DECODE_CB(sbc_decode_frame),
+    .flush                 = sbc_decode_flush,
     .p.capabilities        = AV_CODEC_CAP_DR1 | AV_CODEC_CAP_CHANNEL_CONF,
 };

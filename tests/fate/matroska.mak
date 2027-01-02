@@ -55,7 +55,7 @@ tests/data/matroska-aac-sbr-lace-padding.mka: $(SAMPLES)/aac/sbr_edit_end.mp4 | 
 	      printf '%b' '\0165\0242\0203\0077\0345\0154'; } > $@
 FATE_MATROSKA_FFPROBE-$(call DEMDEC, MATROSKA, AAC, FFPROBE) += fate-matroska-aac-sbr-lace-padding
 fate-matroska-aac-sbr-lace-padding: tests/data/matroska-aac-sbr-lace-padding.mka
-fate-matroska-aac-sbr-lace-padding: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -bitexact -v error -read_intervals %,0% -show_entries frame=nb_samples -of csv=p=0 $(TARGET_PATH)/tests/data/matroska-aac-sbr-lace-padding.mka
+fate-matroska-aac-sbr-lace-padding: CMD = probe -v error -read_intervals %,0% -show_entries frame=nb_samples -of csv=p=0 $(TARGET_PATH)/tests/data/matroska-aac-sbr-lace-padding.mka
 
 FATE_MATROSKA-$(call FRAMECRC, MATROSKA,, VORBIS_PARSER) += fate-matroska-vorbis-best-fit-ts
 fate-matroska-vorbis-best-fit-ts: CMD = framecrc -best_fit_ts 1 -i $(TARGET_SAMPLES)/vp8/RRSF49-short.webm -map 0:a -c copy -frames:a 50
@@ -66,15 +66,15 @@ fate-matroska-h264-pcm96k-remux: CMD = transcode matroska $(TARGET_SAMPLES)/mkv/
 # The Opus parser gives a block without a duration the length of its TOC, in
 # units of the declared sample rate, here 44100.
 FATE_MATROSKA_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER OPUS_PARSER) += fate-matroska-opus-rate44100
-fate-matroska-opus-rate44100: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries packet=pts,duration -print_format compact $(TARGET_SAMPLES)/mkv/opus-rate44100.mka
+fate-matroska-opus-rate44100: CMD = probe -show_entries packet=pts,duration -print_format compact $(TARGET_SAMPLES)/mkv/opus-rate44100.mka
 
 FATE_MATROSKA_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER) += fate-matroska-opus-best-fit-ts-seek
-fate-matroska-opus-best-fit-ts-seek: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -best_fit_ts 1 -read_intervals 0%+\#1,1%+\#1 -show_entries packet=pts,pos -print_format compact $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.mka
+fate-matroska-opus-best-fit-ts-seek: CMD = probe -best_fit_ts 1 -read_intervals 0%+\#1,1%+\#1 -show_entries packet=pts,pos -print_format compact $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.mka
 
 # Seeks to cues of a track with a codec delay: a cue holds the timestamp of
 # its block before the delay is taken off.
 FATE_MATROSKA_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER) += fate-matroska-opus-cue-seek
-fate-matroska-opus-cue-seek: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -read_intervals 0%+\#1,0.5%+\#1,1%+\#1 -show_entries packet=pts,pos -print_format compact $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.mka
+fate-matroska-opus-cue-seek: CMD = probe -read_intervals 0%+\#1,0.5%+\#1,1%+\#1 -show_entries packet=pts,pos -print_format compact $(TARGET_SAMPLES)/audiomatch/tones_opus_48000_stereo.mka
 
 # The WebM DASH manifest of a track with a codec delay, from cue times on the
 # segment clock.
@@ -100,6 +100,13 @@ fate-matroska-lzo-decompression: CMD = framecrc -i $(TARGET_SAMPLES)/mkv/lzo.mka
 # writing creation_time metadata.
 FATE_MATROSKA_FFMPEG_FFPROBE-$(call REMUX, MATROSKA, MOV_DEMUXER) += fate-matroska-alac-remux
 fate-matroska-alac-remux: CMD = transcode mov $(TARGET_SAMPLES)/lossless-audio/inside.m4a matroska "-map 0:a -c copy -metadata creation_time=2009-01-25T16:08:26.000000Z -disposition +comment" "-c copy" "-show_entries format_tags:stream_disposition"
+
+# Tests that the frames of a packet decoded in several calls stay contiguous
+# if the time base cannot hold their exact timestamps.
+FATE_MATROSKA-$(call REMUX, MATROSKA, WAV_DEMUXER ADPCM_MS_DECODER PCM_S16LE_ENCODER) += fate-matroska-adpcm-ms-coarse-ts fate-matroska-adpcm-ms-fine-ts fate-matroska-adpcm-ms-rounding
+fate-matroska-adpcm-ms-coarse-ts: CMD = transcode wav $(TARGET_SAMPLES)/wav/msadpcm-stereo-22050.wav matroska "-c copy -timestamp_scale 1000000" "-c:a pcm_s16le -t 1"
+fate-matroska-adpcm-ms-fine-ts: CMD = transcode wav $(TARGET_SAMPLES)/wav/msadpcm-stereo-22050.wav matroska "-c copy -timestamp_scale 10000 -output_ts_offset 0.000020" "-copyts -c:a pcm_s16le -frames:a 4"
+fate-matroska-adpcm-ms-rounding: CMD = transcode wav $(TARGET_SAMPLES)/wav/msadpcm-stereo-22050.wav matroska "-copyts -c copy -timestamp_scale 55000" "-copyts -c:a pcm_s16le -frames:a 4" "" "" "" "-itsoffset 0.000635"
 
 # This tests that the matroska demuxer correctly propagates
 # the channel layout contained in vorbis comments in the CodecPrivate
@@ -311,12 +318,12 @@ FATE_MATROSKA-$(call REMUX, MATROSKA, MPEGTS_DEMUXER DVBSUB_PARSER SETTS_BSF) +=
 fate-matroska-dvbsub-remux: CMD = transcode mpegts $(TARGET_SAMPLES)/sub/dvbsubtest_filter.ts matroska "-map 0:s -map 0:s -t 20 -c copy -bsf:0 setts=duration=if(gt(DURATION\,0)\,DURATION\,if(eq(PTS\,NOPTS)\,0\,if(eq(NEXT_PTS\,NOPTS)\,0\,NEXT_PTS-PTS))):pts=PTS" "-map 0 -c copy"
 
 FATE_MATROSKA_FFPROBE-$(call DEMDEC, MATROSKA, H264) += fate-matroska-spherical-mono
-fate-matroska-spherical-mono: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries stream_side_data_list -select_streams v -v 0 $(TARGET_SAMPLES)/mkv/spherical.mkv
+fate-matroska-spherical-mono: CMD = probe -show_entries stream_side_data_list -select_streams v -v 0 $(TARGET_SAMPLES)/mkv/spherical.mkv
 
 # This tests that the matroska demuxer chooses the correct edition to export chapters,
 # and that hidden chapters are ignored.
 FATE_MATROSKA_FFPROBE-$(call FRAMECRC, MATROSKA) += fate-matroska-multiple-editions
-fate-matroska-multiple-editions: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_chapters -of compact -v 0 $(TARGET_SAMPLES)/mkv/multiple_editions.mkv
+fate-matroska-multiple-editions: CMD = probechapters -of compact -v 0 $(TARGET_SAMPLES)/mkv/multiple_editions.mkv
 
 # This test tests the handling of AVStereo3D information, in particular
 # the ability to set it via metadata in the muxer (the file itself is
@@ -362,11 +369,11 @@ FATE_MATROSKA_FFMPEG_FFPROBE-$(call REMUX, MATROSKA, VP9_DECODER VP9_PARSER) \
 fate-matroska-hdr10-plus-remux: CMD = transcode webm $(TARGET_SAMPLES)/mkv/hdr10_plus_vp9_sample.webm matroska "-map 0 -c:v copy" "-map 0 -c:v copy" "-show_packets"
 
 FATE_MATROSKA_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER HEVC_DECODER) += fate-matroska-dovi-hvce-mkv-read
-fate-matroska-dovi-hvce-mkv-read: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries stream_side_data_list -select_streams v -v 0 $(TARGET_SAMPLES)/mkv/dovi-p7-hvce.mkv
+fate-matroska-dovi-hvce-mkv-read: CMD = probe -show_entries stream_side_data_list -select_streams v -v 0 $(TARGET_SAMPLES)/mkv/dovi-p7-hvce.mkv
 
-fate-matroska-side-data-pref-codec: CMD = run ffprobe$(PROGSSUF)$(EXESUF) $(TARGET_SAMPLES)/mkv/hdr10tags-both.mkv \
+fate-matroska-side-data-pref-codec: CMD = probe $(TARGET_SAMPLES)/mkv/hdr10tags-both.mkv \
     -select_streams v:0 -show_streams -show_frames -show_entries stream=stream_side_data:frame=frame_side_data_list
-fate-matroska-side-data-pref-packet: CMD = run ffprobe$(PROGSSUF)$(EXESUF) $(TARGET_SAMPLES)/mkv/hdr10tags-both.mkv \
+fate-matroska-side-data-pref-packet: CMD = probe $(TARGET_SAMPLES)/mkv/hdr10tags-both.mkv \
     -select_streams v:0 -show_streams -show_frames -show_entries stream=stream_side_data:frame=frame_side_data_list -side_data_prefer_packet mastering_display_metadata,content_light_level
 FATE_MATROSKA_FFPROBE-$(call ALLYES, MATROSKA_DEMUXER HEVC_DECODER) += fate-matroska-side-data-pref-codec fate-matroska-side-data-pref-packet
 

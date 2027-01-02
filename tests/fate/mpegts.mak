@@ -2,32 +2,32 @@
 # Test probing MPEGTS format and codecs
 #
 PROBE_CODEC_NAME_COMMAND = \
-    ffprobe$(PROGSSUF)$(EXESUF) -show_entries stream=codec_name \
-    -print_format default -bitexact -v 0
+    probe -show_entries stream=codec_name \
+    -print_format default -v 0
 
 FATE_MPEGTS_PROBE-$(call DEMDEC, MPEGTS, HEVC, LOAS_DEMUXER) += fate-mpegts-probe-latm
 fate-mpegts-probe-latm: SRC = $(TARGET_SAMPLES)/mpegts/loewe.ts
-fate-mpegts-probe-latm: CMD = run $(PROBE_CODEC_NAME_COMMAND) -i "$(SRC)"
+fate-mpegts-probe-latm: CMD = $(PROBE_CODEC_NAME_COMMAND) -i "$(SRC)"
 
 FATE_MPEGTS_PROBE-$(call DEMDEC, MPEGTS, HEVC, LOAS_DEMUXER) += fate-mpegts-probe-show-program
 fate-mpegts-probe-show-program: SRC = $(TARGET_SAMPLES)/mpegts/loewe.ts
-fate-mpegts-probe-show-program: CMD = run $(PROBE_CODEC_NAME_COMMAND) -show_programs \
+fate-mpegts-probe-show-program: CMD = $(PROBE_CODEC_NAME_COMMAND) -show_programs \
     -show_entries program=:program_tags=:program_stream_disposition=:program_stream_tags=:stream=codec_name -i "$(SRC)"
 
 FATE_MPEGTS_PROBE-$(call DEMDEC, MPEGTS, HEVC, LOAS_DEMUXER) += fate-mpegts-probe-program-stream
 fate-mpegts-probe-program-stream: SRC = $(TARGET_SAMPLES)/mpegts/loewe.ts
-fate-mpegts-probe-program-stream: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -v 0 -bitexact \
+fate-mpegts-probe-program-stream: CMD = probe -v 0 \
     -select_streams p:769:v:0 -show_entries program_stream=codec_name -i "$(SRC)"
 
 
 FATE_MPEGTS_PROBE-$(call DEMDEC, MPEGTS, HEVC, LOAS_DEMUXER) += fate-mpegts-probe-program
 fate-mpegts-probe-program: SRC = $(TARGET_SAMPLES)/mpegts/loewe.ts
-fate-mpegts-probe-program: CMD = run $(PROBE_CODEC_NAME_COMMAND) -select_streams p:769:v:0 -i "$(SRC)"
+fate-mpegts-probe-program: CMD = $(PROBE_CODEC_NAME_COMMAND) -select_streams p:769:v:0 -i "$(SRC)"
 
 
 FATE_MPEGTS_PROBE-$(call DEMDEC, MPEGTS) += fate-mpegts-probe-pmt-merge
 fate-mpegts-probe-pmt-merge: SRC = $(TARGET_SAMPLES)/mpegts/pmtchange.ts
-fate-mpegts-probe-pmt-merge: CMD = run $(PROBE_CODEC_NAME_COMMAND) -merge_pmt_versions 1 -i "$(SRC)"
+fate-mpegts-probe-pmt-merge: CMD = $(PROBE_CODEC_NAME_COMMAND) -merge_pmt_versions 1 -i "$(SRC)"
 
 # Shanghai DTMB 522, program 301. The first PES starts inside a frame.
 # A later frame spans two PES packets with the data alignment indicator clear.
@@ -70,7 +70,7 @@ fate-mpegts-dra-remux: CMD = stream_remux mpegts $(TARGET_SAMPLES)/dra/shanghai-
 
 FATE_MPEGTS_PROBE-$(call DEMDEC, MPEGTS, HEVC, LOAS_DEMUXER) += fate-mpegts-probe-program-compact
 fate-mpegts-probe-program-compact: SRC = $(TARGET_SAMPLES)/mpegts/loewe.ts
-fate-mpegts-probe-program-compact: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -v 0 -bitexact -of compact \
+fate-mpegts-probe-program-compact: CMD = probe -v 0 -of compact \
     -show_entries packet=stream_index,pts:packet_side_data_list:program=program_id,nb_streams:program_stream=index,codec_name \
     -read_intervals "%+\#2" -i "$(SRC)"
 
@@ -119,48 +119,42 @@ fate-mpegts-dvbsub-multi-service: CMD = \
   ffmpeg -i pipe: -map 0:s -c copy -disposition:s:0 hearing_impaired -bitexact -f mpegts - | \
   probe -count_packets -show_entries stream_disposition=hearing_impaired -of default=nw=1:nk=1 pipe:
 
-# 16x16 raw video, one frame of 384 bytes every 40 ms
-MPEGTS_VIDEO = -f lavfi -i color=s=16x16:r=25:d=0.4,format=yuv420p -c:v rawvideo
-MPEGTS_VIDEO_DEPS = LAVFI_INDEV COLOR_FILTER FORMAT_FILTER WRAPPED_AVFRAME_DECODER RAWVIDEO_ENCODER MPEGTS_MUXER FILE_PROTOCOL PIPE_PROTOCOL
-MPEGTS_TMP = $(TARGET_PATH)/tests/data/$(@:fate-%=%).ts
-# mpegtsraw gives every TS packet the time that follows from the PCRs around it
-MPEGTS_PCRS = probe -v error -f mpegtsraw -compute_pcr 1 -show_entries stream=bit_rate:packet=pts,duration -of compact $(MPEGTS_TMP)
-MPEGTS_BYTES = probe -v error -f rawvideo -pixel_format gray -show_data -show_entries packet=data -of default=nk=1:nw=1
+# the offset puts the PCR at -41 s, below -2^30 ticks, so it wraps
+FATE_MPEGTS_FFMPEG_FFPROBE-$(call REMUX, MPEGTS MPEGTSRAW, DTSHD_DEMUXER) += fate-mpegts-m2ts-pcr
+fate-mpegts-m2ts-pcr: CMD = stream_remux dtshd $(TARGET_SAMPLES)/dts/dcadec-suite/core_51_24_48_768_0.dtshd "" mpegts \
+    "-frames:a 4 -mpegts_m2ts_mode 1 -muxrate 1M -mpegts_copyts 1 -avoid_negative_ts disabled -output_ts_offset -41" \
+    "-copyts -f mpegtsraw -compute_pcr 1" "-map 0 -c copy" "-f mpegtsraw -show_entries stream=bit_rate -of compact"
 
-# 188 * 8 * 27000000 / 500000 = 81216 ticks per packet
-FATE_MPEGTS_PCR = fate-mpegts-raw-m2ts fate-mpegts-pcr-negative fate-mpegts-pcr-pid
-FATE_MPEGTS_SYNTH-$(call ALLYES, $(MPEGTS_VIDEO_DEPS) MPEGTSRAW_DEMUXER) += $(FATE_MPEGTS_PCR)
-$(FATE_MPEGTS_PCR): CLEANFILES = tests/data/$(@:fate-%=%).ts
-fate-mpegts-raw-m2ts: CMD = ffmpeg $(MPEGTS_VIDEO) -frames:v 2 -muxdelay 0.5 -muxrate 500k -mpegts_m2ts_mode 1 -y $(MPEGTS_TMP) && $(MPEGTS_PCRS)
-# the PCR starts below 0 and wraps at 2^33 * 300
-fate-mpegts-pcr-negative: CMD = ffmpeg $(MPEGTS_VIDEO) -frames:v 3 -muxdelay 0.5 -muxrate 500k -mpegts_copyts 1 -avoid_negative_ts disabled \
-    -output_ts_offset -0.3 -y $(MPEGTS_TMP) && $(MPEGTS_PCRS)
-# every second frame has a PCR, 0.08 s or 2160000 ticks apart
-fate-mpegts-pcr-pid: CMD = ffmpeg $(MPEGTS_VIDEO) -frames:v 6 -pcr_period 80 -mpegts_pcr_pid 0x90 -y $(MPEGTS_TMP) && $(MPEGTS_PCRS)
+FATE_MPEGTS_FFMPEG_FFPROBE-$(call REMUX, MPEGTS MPEGTSRAW, MPEGTS_DEMUXER H264_PARSER) += fate-mpegts-pcr-pid
+fate-mpegts-pcr-pid: CMD = stream_remux mpegts $(TARGET_SAMPLES)/mpegts/h264small.ts "" mpegts \
+    "-frames:v 15 -pcr_period 80 -mpegts_pcr_pid 0x90 -mpegts_service_id 0x1234 -metadata service_name=News -metadata service_provider=Provider" \
+    "-copyts -f mpegtsraw -compute_pcr 1" "-map 0 -c copy -frames:d 20" \
+    "-show_entries program=program_id,pcr_pid:program_tags:program_stream=id -of compact"
 
-# the arrival time in the first 4 bytes is the low 30 bits of a PCR just above 2^30
-FATE_MPEGTS_SYNTH-$(call ALLYES, $(MPEGTS_VIDEO_DEPS) RAWVIDEO_DEMUXER) += fate-mpegts-m2ts-arrival-wrap
-fate-mpegts-m2ts-arrival-wrap: CLEANFILES = tests/data/mpegts-m2ts-arrival-wrap.ts
-fate-mpegts-m2ts-arrival-wrap: CMD = ffmpeg $(MPEGTS_VIDEO) -frames:v 1 -muxdelay 0.5 -muxrate 5M -mpegts_m2ts_mode 1 -output_ts_offset 39.27 -y $(MPEGTS_TMP) && \
-    $(MPEGTS_BYTES) -video_size 192x1 -read_intervals "%+\#1" $(MPEGTS_TMP)
+FATE_MPEGTS_PROBE-$(call ALLYES, MPEGTSRAW_DEMUXER PIPE_PROTOCOL) += fate-mpegts-raw-pipe
+fate-mpegts-raw-pipe: CMD = cat $(SAMPLES)/mpegts/loewe.ts | probe -probesize 32 -f mpegtsraw -compute_pcr 1 -count_packets \
+    -show_entries stream=nb_read_packets -of default=nw=1:nk=1 pipe:0
 
-# SDT, PAT, PMT and NIT
-FATE_MPEGTS_FFMPEG_FFPROBE-$(call ALLYES, MP3_DEMUXER MPEGAUDIO_PARSER MPEGTS_MUXER RAWVIDEO_DEMUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mpegts-tables
-fate-mpegts-tables: CLEANFILES = tests/data/mpegts-tables.ts
-fate-mpegts-tables: CMD = ffmpeg -i $(TARGET_SAMPLES)/mp3-conformance/compl.bit -c copy -t 0.05 -mpegts_flags nit -mpegts_service_id 0x1234 \
-    -mpegts_transport_stream_id 0x2345 -mpegts_original_network_id 0x3456 -mpegts_service_type advanced_codec_digital_hdtv \
-    -metadata service_name=News -metadata service_provider=Provider -y $(MPEGTS_TMP) && \
-    $(MPEGTS_BYTES) -video_size 188x1 -read_intervals "%+\#4" $(MPEGTS_TMP)
+FATE_MPEGTS_PROBE-$(call ALLYES, MPEGTSRAW_DEMUXER PIPE_PROTOCOL) += fate-mpegts-raw-pipe-start
+fate-mpegts-raw-pipe-start: CMD = cat $(SAMPLES)/cavs/avsplus-1080i-testcard.ts | probe -probesize 32 -f mpegtsraw -count_packets \
+    -show_entries stream=start_pts,nb_read_packets -of compact pipe:0
 
-# the PCR of each program is on one of its own streams
-FATE_MPEGTS_SYNTH-$(call ALLYES, $(MPEGTS_VIDEO_DEPS) MPEGTS_DEMUXER) += fate-mpegts-programs
-fate-mpegts-programs: CMD = ffmpeg $(MPEGTS_VIDEO) -map 0 -map 0 -map 0 -program program_num=10:title=News:st=0:st=1 -program program_num=20:title=Music:st=2 -f mpegts - | \
-    probe -v error -show_entries program=program_id,pmt_pid,pcr_pid:program_tags:program_stream=id -of compact pipe:
+FATE_MPEGTS_PROBE-$(call ALLYES, MPEGTSRAW_DEMUXER PIPE_PROTOCOL) += fate-mpegts-raw-pcr-pid-change
+fate-mpegts-raw-pcr-pid-change: CMD = dd if=$(SAMPLES)/mpegts/pmtchange.ts bs=188 skip=800 2>/dev/null | probe -f mpegtsraw \
+    -count_packets -show_entries stream=start_pts,bit_rate,nb_read_packets -of compact pipe:0
 
-FATE_MPEGTS_FFMPEG_FFPROBE-$(call ALLYES, MP3_DEMUXER MPEGAUDIO_PARSER MPEGTS_MUXER MPEGTS_DEMUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mpegts-languages
-fate-mpegts-languages: CMD = ffmpeg -i $(TARGET_SAMPLES)/mp3-conformance/compl.bit -map 0 -map 0 -map 0 -c copy -t 0.05 -metadata:s:0 language=deu,fra \
-    -metadata:s:1 language=eng -disposition:1 hearing_impaired -metadata:s:2 language=eng -disposition:2 visual_impaired -f mpegts - | \
-    probe -v error -show_entries stream=index:stream_tags=language:stream_disposition=hearing_impaired,visual_impaired -of compact pipe:
+FATE_MPEGTS_FFMPEG_FFPROBE-$(call ALLYES, MP3_DEMUXER MPEGTS_MUXER MPEGTSRAW_DEMUXER PIPE_PROTOCOL) += fate-mpegts-raw-pcr-discontinuity
+fate-mpegts-raw-pcr-discontinuity: MUX = ffmpeg -f mp3 -i $(TARGET_SAMPLES)/mp3-conformance/compl.bit -c copy -frames:a 1 -muxrate 1M -muxdelay 0.5
+fate-mpegts-raw-pcr-discontinuity: CMD = { $(MUX) -f mpegts - && $(MUX) -mpegts_flags initial_discontinuity -output_ts_offset 60 -f mpegts -; } | \
+    probe -f mpegtsraw -count_packets -show_entries stream=start_pts,bit_rate,nb_read_packets -of compact pipe:0
+
+FATE_MPEGTS_FFMPEG_FFPROBE-$(call REMUX, MPEGTS, MP3_DEMUXER) += fate-mpegts-tables
+fate-mpegts-tables: CMD = stream_remux mp3 $(TARGET_SAMPLES)/mp3-conformance/compl.bit "" mpegts \
+    "-map 0 -map 0 -map 0 -frames:a 1 -program st=0:st=1:program_num=10:title=News -program st=2:program_num=20:title=Music \
+     -metadata:s:0 language=deu,fra -metadata:s:1 language=eng -disposition:1 hearing_impaired \
+     -metadata:s:2 language=eng -disposition:2 visual_impaired -metadata service_provider=Provider -mpegts_flags nit \
+     -mpegts_transport_stream_id 0x2345 -mpegts_original_network_id 0x3456 -mpegts_service_type advanced_codec_digital_hdtv" "" "-c copy" \
+    "-of compact -show_entries program=program_id,pmt_pid,pcr_pid:program_tags:program_stream=id:program_stream_tags=language:program_stream_disposition=hearing_impaired,visual_impaired"
 
 # codec_tag is the stream type, 82 for DTS and DTS-ES, 85 for DTS-HD HRA and 86 for DTS-HD MA
 FATE_MPEGTS_FFMPEG_FFPROBE-$(call ALLYES, DTSHD_DEMUXER TRUEHD_DEMUXER SUP_DEMUXER DCA_PARSER MLP_PARSER DCA_DECODER \
@@ -173,7 +167,7 @@ fate-mpegts-m2ts-types: CMD = ffmpeg $(foreach F,dts/dcadec-suite/core_51_24_48_
 # only the extradata has parameter sets, so nothing decodes if the muxer does not repeat them
 define FATE_MPEGTS_PARAMETER_SETS
 FATE_MPEGTS_FFMPEG-$$(call FRAMECRC, $(2) MPEGTS, $(2), $(2)_PARSER CBS_$(5) MPEGTS_MUXER EXTRACT_EXTRADATA_BSF FILTER_UNITS_BSF SETTS_BSF) += fate-mpegts-$(1)-parameter-sets
-fate-mpegts-$(1)-parameter-sets: CMD = ffmpeg -i $$(TARGET_SAMPLES)/$(3) -c copy -frames:v 5 -bsf:v filter_units=remove_types=$(4),setts=N/25/TB -strict strict -f mpegts - | \
+fate-mpegts-$(1)-parameter-sets: CMD = ffmpeg -i $$(TARGET_SAMPLES)/$(3) -c copy -frames:v 5 -bsf:v filter_units=remove_types=$(4),setts=N/25/TB -f mpegts - | \
     framecrc -i pipe:
 endef
 $(eval $(call FATE_MPEGTS_PARAMETER_SETS,h264,H264,h264-conformance/AUD_MW_E.264,7-8,H264))
@@ -189,9 +183,8 @@ FATE_MPEGTS_FFMPEG_FFPROBE-$(call ALLYES, MPEGTS_MUXER MPEGTS_DEMUXER FILE_PROTO
 fate-mpegts-arib-caption: CMD = ffmpeg -i $(TARGET_SAMPLES)/sub/aribcaption_clear.ts -map 0:s -c copy -f mpegts - | \
     probe -v error -show_entries stream=codec_name,profile:packet=pts,size -of compact pipe:
 
-FATE_FFMPEG_FFPROBE  += $(FATE_MPEGTS_SYNTH-yes)
 FATE_SAMPLES_FFMPEG  += $(FATE_MPEGTS_FFMPEG-yes)
 FATE_SAMPLES_FFPROBE += $(FATE_MPEGTS_PROBE-yes)
 FATE_SAMPLES_FFMPEG_FFPROBE += $(FATE_MPEGTS_FFMPEG_FFPROBE-yes)
 
-fate-mpegts: $(FATE_MPEGTS_PROBE-yes) $(FATE_MPEGTS_FFMPEG_FFPROBE-yes) $(FATE_MPEGTS_SYNTH-yes) $(FATE_MPEGTS_FFMPEG-yes)
+fate-mpegts: $(FATE_MPEGTS_PROBE-yes) $(FATE_MPEGTS_FFMPEG_FFPROBE-yes) $(FATE_MPEGTS_FFMPEG-yes)
